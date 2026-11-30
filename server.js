@@ -8,6 +8,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import crypto from 'node:crypto';
 import net from 'node:net';
+import { auditSummary, auditSubject } from './audit-summary.js';
+import { createOrderExchange } from './order-exchange.js';
 import tls from 'node:tls';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +20,10 @@ import {sameCustomer, reconcileInquiries, provisionQuoteInquiry} from './inquiry
 import {normalizeSalesFields, createQuote, reviseQuote, quoteNumberKey} from './sales-records.js';
 import './public/order-workflow.js';
 const orderWorkflow = globalThis.FTWOrderWorkflow;
+const {normalizeOrderCategory} = globalThis.FTWOrderAnalysis;
 function normalizeOrderFields(input) {
   const out=normalizeSalesFields(input);
+  delete out.orderFx; // 折算记录只由服务器写入
   if ('status' in out && ![...orderWorkflow.statuses,...orderWorkflow.legacyStatuses].includes(out.status)) throw new Error('无效订单状态');
   return out;
 }
@@ -27,7 +31,7 @@ import { createCatalogRoutes } from './catalog-routes.js';
 import { createCatalogStore } from './catalog-store.js';
 import { createInquiryIntakeRoutes } from './inquiry-intake.js';
 import { createChatSyncRoutes } from './chat-sync.js';
-import { quoteProductLines, visibleHistory } from './product-catalog.js';
+import { planOrderProducts, productCategoryGroups, quoteProductLines, validateProduct, visibleHistory } from './product-catalog.js';
 // AI 管家编排层（2026-08-26 P0）：工具协议 + 查询工具服务端执行；写动作返回前端确认后走现有 REST（继承 RBAC/审计）
 import { handleAiAgent } from './ai-agent.js';
 // 文档解析（PDF/Word/Excel，2026-09-14 升级：替换手写实现）
@@ -41,6 +45,12 @@ const DATA_DIR = process.env.FTW_DATA_DIR ? path.resolve(process.env.FTW_DATA_DI
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const CLIENTS_FILE = path.join(DATA_DIR, 'clients.json');
 const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
+const ORDER_RATES_FILE = path.join(DATA_DIR, 'order-fx-rates.json');
+const LIVE_RATES_FILE = path.join(DATA_DIR, 'latest-fx.json');
+const orderExchange = createOrderExchange({
+  read: () => jsonRead(ORDER_RATES_FILE, {}),
+  write: rates => jsonWrite(ORDER_RATES_FILE, rates)
+});
 const INQ_FILE = path.join(DATA_DIR, 'inquiries.json');
 const EMAILS_FILE = path.join(DATA_DIR, 'emails.json');
 const PRODUCTS_FILE = path.join(DATA_DIR, 'products.json');
@@ -97,6 +107,18 @@ const chatSyncRoutes = createChatSyncRoutes({
   resolveAiCfg, joinUrl, aiHeaders, abortAfter,
   isBusinessManager, canAccessRecord, visibleRecords, logAudit, genId,
 });
+async function attachOrderCatalogProducts(order) {
+  if (!Array.isArray(order.items) || !order.items.length) return null;
+  const existing = await readJson(PRODUCTS_FILE);
+  const {items,additions} = planOrderProducts(order,existing);
+  order.items = items;
+  if (!additions.length) return null;
+  return STORAGE_MODE === 'mysql' ? additions : [...existing,...additions];
+}
+async function saveOrderWithCatalog(orders, order, products) {
+  if (products) return quoteOrderStore.commit({orders:STORAGE_MODE === 'mysql' ? [order] : orders,products});
+  return writeJson(ORDERS_FILE,orders);
+}
 async function enrichQuoteCatalog(input, user, previous = {}) {
   if (!Array.isArray(input.items)) return input;
   const products = await readJson(PRODUCTS_FILE);
@@ -133,6 +155,8 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
 };
 
 // ---------- 签名密钥（持久化到数据目录，cookie 重启后仍有效） ----------
@@ -504,16 +528,15 @@ async function getSalesForUser(uid) {
   return data[uid] || { yearMonthly: {} };
 }
 
-// ---------- 汇率模块 ----------
-// 缓存：避免频繁请求外部 API
-let ratesCache = { at: 0, data: null, ttl: 30 * 1000 };
+// ---------- 实时汇率：缓存先读，外部接口后台更新 ----------
+const LIVE_TTL = 10 * 60 * 1000;
+const DEFAULT_RATE_SYMBOLS = ['USD','CNY','EUR','GBP','AED'];
+const liveRates = new Map(), liveRefresh = new Map(), liveRetry = new Map();
 
 function genId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
-// 免费实时汇率：主源 fxratesapi（用户指定源，免费、免 key、近实时），被拦截时兜底到多个免费源。
-// 不依赖任何付费服务（如 XE）。所有源均免费、无需 API key。
 function abortAfter(ms = 8000) {
   const c = new AbortController();
   setTimeout(() => c.abort(), ms);
@@ -521,92 +544,64 @@ function abortAfter(ms = 8000) {
 }
 
 async function fetchRates(base, symbols) {
-  const syms = (symbols || []).filter(Boolean);
-  const rates = {};
-  const sources = [];
-
-  const fill = (obj) => {
-    let n = 0;
-    for (const s of syms) {
-      if (!(s in rates) && typeof obj[s] === 'number') { rates[s] = obj[s]; n++; }
-    }
-    return n;
-  };
-
-  // 0) fxratesapi.com：免费、免 key 实时汇率（用户指定源，首选）
-  try {
-    const r = await fetch(`https://api.fxratesapi.com/latest?base=${base}&symbols=${syms.join(',')}`, { signal: abortAfter(12000) });
-    if (r.ok) {
-      const j = await r.json();
-      if (j && j.rates && fill(j.rates)) sources.push('fxratesapi');
-    }
-  } catch (e) { /* 继续兜底 */ }
-
-  // 1) freeforexapi：真·实时外汇报价，免 key（仅支持 USD 基准）
-  if (base === 'USD') {
+  const rates = {[base]:1}, sources = [];
+  const missing = () => symbols.some(symbol => !(symbol in rates));
+  async function fetchFrom(url, source) {
     try {
-      const pairs = syms.filter((s) => s !== 'USD').map((s) => `USD${s}`).join(',');
-      if (pairs) {
-        const r = await fetch(`https://api.freeforexapi.com/v1/rates?pairs=${pairs}`, { signal: abortAfter() });
-        if (r.ok) {
-          const j = await r.json();
-          const map = {};
-          for (const k of Object.keys(j.rates || {})) {
-            const sym = k.replace(/^USD/, '');
-            if (j.rates[k] && typeof j.rates[k].rate === 'number') map[sym] = j.rates[k].rate;
-          }
-          if (fill(map)) sources.push('freeforexapi（实时）');
+      const response = await fetch(url, {signal:AbortSignal.timeout(3500)});
+      if (!response.ok) return;
+      const {rates: offered} = await response.json();
+      let added = false;
+      for (const symbol of symbols) {
+        if (!(symbol in rates) && Number.isFinite(offered?.[symbol]) && offered[symbol] > 0) {
+          rates[symbol] = offered[symbol];
+          added = true;
         }
       }
-    } catch (e) { /* 继续兜底 */ }
+      if (added) sources.push(source);
+    } catch { /* 有可用数据时继续显示缓存 */ }
   }
-
-  // 2) exchangerate-api v4：免费、免 key（日更）
-  try {
-    const r = await fetch(`https://api.exchangerate-api.com/v4/latest/${base}`, { signal: abortAfter() });
-    if (r.ok) {
-      const j = await r.json();
-      if (fill(j.rates || {})) sources.push('exchangerate-api');
-    }
-  } catch (e) { /* 继续兜底 */ }
-
-  // 3) fawazahmed0（jsDelivr CDN）：免费、免 key（日更）
-  try {
-    const bl = base.toLowerCase(), sl = syms.map((s) => s.toLowerCase());
-    const r = await fetch(`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${bl}.json`, { signal: abortAfter() });
-    if (r.ok) {
-      const j = await r.json();
-      const obj = {};
-      for (const s of sl) if (j[bl] && typeof j[bl][s] === 'number') obj[s.toUpperCase()] = j[bl][s];
-      if (fill(obj)) sources.push('fawazahmed0');
-    }
-  } catch (e) { /* 继续兜底 */ }
-
-  // 4) frankfurter（欧洲央行）：免费、免 key（日更）
-  try {
-    const r = await fetch(`https://api.frankfurter.app/latest?from=${base}&to=${syms.join(',')}`, { signal: abortAfter() });
-    if (r.ok) {
-      const j = await r.json();
-      if (fill(j.rates || {})) sources.push('frankfurter(ECB)');
-    }
-  } catch (e) { /* 失败 */ }
-
-  if (!Object.keys(rates).length) throw new Error('所有免费汇率源均不可用');
-  rates[base] = 1; // 基准币种自身汇率恒为 1；各源返回的 rates 均为 base 相对值，但 frankfurter/freeforexapi 等会省略基准键，补全以避免 USD 等基准币种换算失败
-  return { base, rates, source: sources.join(' + ') || 'unknown', updated: Date.now() };
+  if (missing()) await fetchFrom(
+    `https://api.fxratesapi.com/latest?base=${base}&symbols=${symbols.join(',')}`, 'fxratesapi'
+  );
+  if (missing()) await fetchFrom(
+    `https://api.exchangerate-api.com/v4/latest/${base}`, 'exchangerate-api'
+  );
+  if (!sources.length && missing()) throw new Error('实时汇率暂不可用');
+  return {base,rates,source:sources.join(' + ') || '基准币种',updated:Date.now()};
 }
 
-async function getRates(base, symbols) {
-  const now = Date.now();
-  if (ratesCache.data && now - ratesCache.at < ratesCache.ttl && ratesCache.data.base === base) {
-    // 命中缓存，但补齐可能新增的 symbol
-    const need = symbols.filter((s) => !(s in ratesCache.data.rates));
-    if (need.length === 0) return ratesCache.data;
-  }
-  const data = await fetchRates(base, symbols);
-  ratesCache = { at: now, data, ttl: ratesCache.ttl };
-  return data;
+function refreshLiveRates(base, symbols) {
+  if (liveRefresh.has(base)) return liveRefresh.get(base);
+  if ((liveRetry.get(base) || 0) > Date.now()) return Promise.resolve();
+  if (liveRefresh.size >= 4) return Promise.resolve();
+  const requested = base === 'USD' ? [...new Set([...DEFAULT_RATE_SYMBOLS,...symbols])] : symbols;
+  const pending = fetchRates(base, requested).then(async next => {
+    if (liveRates.size >= 24 && !liveRates.has(base)) liveRates.delete(liveRates.keys().next().value);
+    const previous = liveRates.get(base);
+    const incomplete = requested.some(symbol => !(symbol in next.rates));
+    if (incomplete) liveRetry.set(base,Date.now() + 60000);
+    else liveRetry.delete(base);
+    if (incomplete && previous && Object.keys(previous.rates).some(symbol => !(symbol in next.rates))) return;
+    liveRates.set(base, next);
+    if (base === 'USD') await jsonWrite(LIVE_RATES_FILE,next);
+  }).catch(() => {
+    if (liveRetry.size >= 48 && !liveRetry.has(base)) liveRetry.delete(liveRetry.keys().next().value);
+    liveRetry.set(base,Date.now() + 60000);
+  }).finally(() => liveRefresh.delete(base));
+  liveRefresh.set(base,pending);
+  return pending;
 }
+
+function getRates(base, symbols, refresh = false) {
+  const cached = liveRates.get(base);
+  if (refresh || !cached || Date.now() - cached.updated >= LIVE_TTL || symbols.some(symbol => !(symbol in cached.rates))) {
+    refreshLiveRates(base,symbols);
+  }
+  const refreshing = liveRefresh.has(base);
+  return cached ? {...cached,refreshing} : {base,rates:{[base]:1},source:'',updated:null,pending:true,refreshing};
+}
+
 
 // ---------- HTTP 工具 ----------
 function corsHeadersFor(res) {
@@ -624,7 +619,11 @@ function corsHeadersFor(res) {
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
   // 记下响应里的主键，供审计补全新建记录的 recordId（POST 时 URL 中没有 id）
-  if (obj && typeof obj === 'object' && !Array.isArray(obj) && obj.id) res._auditId = obj.id;
+  if (res._auditOperation && code >= 200 && code < 300 && obj?.id && !Array.isArray(obj)) {
+    res._auditId = obj.id;
+    const { table, action } = res._auditOperation;
+    res._auditSummary = auditSummary(table, res._auditAction || action, obj, res._auditBefore);
+  }
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', ...corsHeadersFor(res) });
   res.end(body);
 }
@@ -842,6 +841,16 @@ function aiHeaders(cfg) {
   if (cfg.apiKey) h['Authorization'] = 'Bearer ' + cfg.apiKey;
   return h;
 }
+function isLocalAiEndpoint(baseUrl) {
+  try {
+    const { protocol, hostname, username, password } = new URL(baseUrl);
+    if (!['http:', 'https:'].includes(protocol) || username || password) return false;
+    if (hostname === 'localhost' || hostname === '[::1]') return true;
+    if (net.isIP(hostname) !== 4) return false;
+    const [a, b] = hostname.split('.').map(Number);
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  } catch { return false; }
+}
 function aiErrMsg(e, cfg) {
   if (e && e.name === 'AbortError') return `连接 ${cfg.baseUrl} 超时（请确认本地 AI 服务已启动且地址正确）`;
   return `无法连接 AI 接口 ${cfg.baseUrl}：${e && e.message ? e.message : e}`;
@@ -961,7 +970,7 @@ function logAudit(user, action, table, recordId, summary) {
     action,        // create | update | delete | login
     table,         // clients | orders | inquiries | ... | auth
     recordId: recordId || null,
-    summary: String(summary || '').slice(0, 200),
+    summary: String(summary || '').length > 255 ? String(summary).slice(0, 254).replace(/[\uD800-\uDBFF]$/, '') + '…' : String(summary || ''),
   });
   if (!_auditFlushing) { _auditFlushing = true; flushAudit().catch(() => {}); }
 }
@@ -1183,12 +1192,154 @@ async function listSuppFiles(s) {
 // 需要串行执行的写接口：它们都是"读全表 → 改一条 → 写回全表"，并发跑会丢更新
 // （两个人同时改客户，后写的会把先写的整份覆盖掉）。这类操作只是本地毫秒级读写，
 // 排队不影响体验；AI 对话、邮件收发、汇率等耗时接口刻意不入队，避免相互阻塞。
+// Check the company-wide collection inside the same write queue as the save.
+function ordersWithNumber(orders, orderNo, exceptId) {
+  const key = quoteNumberKey(orderNo);
+  return key ? orders.filter(order => order.id !== exceptId && quoteNumberKey(order.orderNo) === key) : [];
+}
+function rejectDuplicateOrderNumber(res, orders, orderNo, exceptId) {
+  if (!ordersWithNumber(orders, orderNo, exceptId).length) return false;
+  sendJson(res, 409, {
+    code: 'ORDER_NUMBER_CONFLICT',
+    error: `订单编号「${String(orderNo).trim()}」已存在，请核对原订单或更换编号。`
+  });
+  return true;
+}
+
+const aiOrderUpdateFields = {
+  clientName: '客户', country: '国家', amount: '订单金额', currency: '币种',
+  status: '状态', orderDate: '下单日期', deliveryDate: '交期', paymentTerms: '付款方式',
+  notes: '备注', items: '产品明细'
+};
+function aiOrderUpdate(order, body, fields) {
+  const patch = {}, changes = [];
+  const { itemKey, linkedId } = globalThis.FTWOrderProducts;
+  const productKey = row => itemKey({ ...row, productId: undefined, productSnapshot: undefined });
+  const shownItems = (items, currency) => (items || []).map(row => ({
+    name: row.name || row.productName || row.product || '',
+    description: row.description || row.model || row.desc || row.parameters || '',
+    qty: row.qty, unit: row.unit, unitPrice: row.unitPrice, lineAmount: row.lineAmount, currency
+  }));
+  const newCurrency = typeof body.currency === 'string' && body.currency.trim() || order.currency;
+  for (const [key, label] of Object.entries(aiOrderUpdateFields)) {
+    if (!fields.includes(key) || !Object.hasOwn(body, key)) continue;
+    const value = body[key];
+    if (key === 'items') {
+      if (!Array.isArray(value)) throw new Error('订单产品明细格式无效');
+      if (!value.length) continue;
+      const previousItems = Array.isArray(order.items) ? order.items.filter(Boolean) : [];
+      const old = shownItems(previousItems, order.currency), next = shownItems(value, fields.includes('currency') ? newCurrency : order.currency);
+      if (JSON.stringify(old) === JSON.stringify(next)) continue;
+      const previousByIdentity = new Map();
+      for (const row of previousItems) {
+        const identity = productKey(row), prior = previousByIdentity.get(identity);
+        if (!previousByIdentity.has(identity)) previousByIdentity.set(identity,row);
+        else if (prior && (linkedId(prior) !== linkedId(row) || prior.type !== row.type)) previousByIdentity.set(identity,null);
+      }
+      patch.items = value.map(row => {
+        if (!row || typeof row.name !== 'string' || !row.name.trim()
+            || (row.description != null && typeof row.description !== 'string')
+            || (row.unit != null && typeof row.unit !== 'string') || !Number.isFinite(row.qty)
+            || row.qty <= 0 || !Number.isFinite(row.unitPrice) || row.unitPrice < 0
+            || (row.lineAmount != null && (!Number.isFinite(row.lineAmount) || row.lineAmount < 0))) {
+          throw new Error('请核对产品名称、数量、单价和金额');
+        }
+        const {name,description,qty,unit,unitPrice,lineAmount}=row;
+        const prior = previousByIdentity.get(productKey({name,description,unit}));
+        const productId = prior && linkedId(prior);
+        return {name,description,qty,unit,unitPrice,lineAmount,
+          ...(productId ? {productId} : {}), ...(prior?.type ? {type:prior.type} : {})};
+      });
+      changes.push({ key, label, old, next });
+      continue;
+    }
+    if (value == null || String(value).trim() === '') continue;
+    if (key !== 'amount' && typeof value !== 'string') throw new Error('订单字段格式无效');
+    const next = key === 'amount' ? Number(value) : value.trim();
+    if (key === 'amount' && (!Number.isFinite(next) || next < 0)) throw new Error('订单金额无效');
+    const old = order[key];
+    if (key === 'amount' ? old != null && old !== '' && Number(old) === next : old === next) continue;
+    patch[key] = next;
+    changes.push({ key, label, old, next });
+  }
+  if (patch.currency && patch.currency !== order.currency
+      && (!(fields.includes('amount') && body.amount != null && String(body.amount).trim() !== '')
+          || (order.items?.length && !patch.items))) {
+    throw new Error('更改币种时，请同时核对订单总金额及原有产品明细的单价。');
+  }
+  if (Object.hasOwn(patch,'clientName')) patch.clientId = body.clientId || null;
+  return { patch, changes };
+}
+
+function bulkRecordIds(value) {
+  if (!Array.isArray(value) || !value.length || value.length > 5000 ||
+      value.some(id => typeof id !== 'string' || !/^[\w-]+$/.test(id))) return null;
+  return [...new Set(value)];
+}
+
 const WRITE_LOCK_PATHS = /^\/api\/(packing-plans|clients|orders|inquiries|inquiry-drafts|inquiry-mcp|inquiry-mcp-tokens|chat-sync|shipments|products|emails|comms|comm-templates|suppliers|finance|exceptions|sales|settings|users|tasks|contacts|chats|webhook|quotations|knowledge|notifications|system-notices|announcement|crm-imports|upload|mail|ai)\b/;
 let writeChain = Promise.resolve();
 function serializeWrite(fn) {
   const next = writeChain.then(fn, fn);
   writeChain = next.catch(() => {});
   return next;
+}
+
+let orderExchangeTimer, orderExchangeRunning = false, orderExchangeRerun = false;
+function scheduleOrderExchange(delay = 500) {
+  if (orderExchangeRunning) { orderExchangeRerun = true; return; }
+  if (orderExchangeTimer) return;
+  orderExchangeTimer = setTimeout(async () => {
+    orderExchangeTimer = null;
+    orderExchangeRunning = true;
+    try {
+      // Pull rates outside the mutation queue, then recompute against the latest order rows.
+      await orderExchange.fill(await readJson(ORDERS_FILE));
+      await serializeWrite(async () => {
+        const latest = await readJson(ORDERS_FILE);
+        const changes = [];
+        for (const order of latest) {
+          if (order.orderFx) continue;
+          const snapshot = orderExchange.snapshot(order);
+          if (!snapshot) continue;
+          order.orderFx = snapshot;
+          changes.push({id:order.id,orderFx:snapshot});
+        }
+        if (!changes.length) return;
+        if (STORAGE_MODE === 'mysql') await dal.saveOrderExchange(changes);
+        else await writeJson(ORDERS_FILE,latest);
+      });
+    } catch (error) {
+      console.error('[order-fx]',error.message);
+    } finally {
+      orderExchangeRunning = false;
+      if (orderExchangeRerun) { orderExchangeRerun = false; scheduleOrderExchange(0); }
+    }
+  },delay);
+  orderExchangeTimer.unref();
+}
+
+function assignOrderExchange(order, previous) {
+  order.orderFx = orderExchange.snapshot(order,previous?.orderFx);
+  if (orderExchange.needsRate(order)) scheduleOrderExchange();
+}
+
+async function deleteSalesDocument(kind, id, records, user) {
+  if (STORAGE_MODE === 'mysql') {
+    await dal.deleteSalesDocument(kind, id);
+  } else {
+    const remaining = records.filter(record => record.id !== id);
+    if (kind === 'orders') {
+      const quotes = await readJson(QUOTATIONS_FILE);
+      const quotations = quotes.map(q => q.orderId === id
+        ? {...q, orderId:null, status:q.status === '已转订单' ? '客户确认' : q.status} : q);
+      await quoteOrderStore.commit({orders:remaining, quotations});
+    } else {
+      const orders = await readJson(ORDERS_FILE);
+      await quoteOrderStore.commit({quotations:remaining, orders:orders.map(o => o.quoteId === id ? {...o, quoteId:null} : o)});
+    }
+  }
+  await syncInquiryStages(user);
 }
 
 const server = http.createServer({ maxHeaderSize: 64 * 1024 }, async (req, res) => {
@@ -1260,12 +1411,10 @@ async function handleRequest(req, res, url, p, method) {
       const base = (url.searchParams.get('base') || 'USD').toUpperCase();
       const symbols = (url.searchParams.get('symbols') || 'CNY,EUR,GBP,JPY')
         .split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
-      try {
-        const data = await getRates(base, symbols);
-        return sendJson(res, 200, data);
-      } catch (e) {
-        return sendJson(res, 502, { error: e.message });
+      if (!/^[A-Z]{3}$/.test(base) || !symbols.length || symbols.length > 24 || symbols.some(s => !/^[A-Z]{3}$/.test(s))) {
+        return sendJson(res,400,{error:'币种格式无效'});
       }
+      return sendJson(res,200,getRates(base,symbols,url.searchParams.get('refresh') === '1'));
     }
 
     // ---------- 消息接入 Webhook（自建接入端推入 WhatsApp/微信/邮件消息） ----------
@@ -1462,21 +1611,26 @@ async function handleRequest(req, res, url, p, method) {
     if (p === '/api/order-capabilities' && method === 'GET') return sendJson(res, 200, { items: true });
 
     // ---------- 操作审计：对所有业务数据表的增删改（含登录）记录轨迹 ----------
-    if (method !== 'GET' && user) {
+    if (method !== 'GET' && user && p !== '/api/orders/ai-import') {
       const am = p.match(/^\/api\/([a-z-]+)(?:\/([\w-]+))?$/);
       if (am) {
         const at = am[1];
-        const AUDIT_SET = new Set(['clients', 'orders', 'inquiries', 'shipments', 'products', 'emails', 'comms', 'comm-templates', 'suppliers', 'finance', 'exceptions', 'users']);
+        const AUDIT_SET = new Set(['clients', 'orders', 'quotations', 'inquiries', 'shipments', 'emails', 'comms', 'comm-templates', 'suppliers', 'finance', 'exceptions', 'users']);
         if (AUDIT_SET.has(at)) {
           const act = method === 'POST' ? 'create' : method === 'PUT' ? 'update' : method === 'DELETE' ? 'delete' : null;
           // 延迟到响应真正结束再落审计：只有 2xx 才算操作成功；403 单独记为「越权拦截」
           // （这是审计最该抓的事件）；其余失败(400/404/500)不入库，避免噪音淹没真实轨迹。
           if (act) {
+            res._auditOperation = { table: at, action: act };
             res.once('finish', () => {
               const sc = res.statusCode;
               // AI 管家来源标记：前端执行 ActionCard 时带 X-AI-Action 头，审计里可区分人工/AI 发起
               const aiMark = (req.headers && req.headers['x-ai-action']) ? `AI管家·${String(req.headers['x-ai-action']).slice(0, 40)}` : '';
-              if (sc >= 200 && sc < 300) logAudit(user, act, at, am[2] || res._auditId || null, aiMark);
+              if (sc >= 200 && sc < 300) {
+                const action = res._auditAction || act;
+                const summary = res._auditSummary || auditSummary(at, action, null, res._auditBefore);
+                logAudit(user, action, at, res._auditId || am[2] || null, [summary, res._auditExtra, aiMark].filter(Boolean).join(' · '));
+              }
               else if (sc === 403) logAudit(user, 'denied', at, am[2] || null, `越权尝试：${act}（已拒绝）${aiMark ? ' · ' + aiMark : ''}`);
             });
           }
@@ -1520,8 +1674,12 @@ async function handleRequest(req, res, url, p, method) {
         const isSelf = um[1] === user.id;
         if (!isSelf && user.role !== 'admin') return sendJson(res, 403, { error: '仅管理员可修改其他用户' });
         const target = all.users[idx];
+        res._auditBefore = { name: target.name, role: target.role || 'sales', managerId: target.managerId || null };
         const pw = String(body.password || '');
-        if (pw) target.password = hashPw(pw);
+        if (pw) {
+          target.password = hashPw(pw);
+          res._auditExtra = '已重设密码';
+        }
         if (body.name != null) {
           const nm = String(body.name).trim();
           if (!nm) return sendJson(res, 400, { error: '姓名不能为空' });
@@ -1569,6 +1727,7 @@ async function handleRequest(req, res, url, p, method) {
           const admins = all.users.filter((x) => (x.role || 'sales') === 'admin');
           if (admins.length <= 1) return sendJson(res, 400, { error: '系统至少需保留一名管理员' });
         }
+        res._auditBefore = { name: all.users[idx].name };
         const goneId = all.users[idx].id;
         all.users.splice(idx, 1);
         // 解除下属对已删除上级的引用，避免出现"孤儿上级"
@@ -1593,9 +1752,24 @@ async function handleRequest(req, res, url, p, method) {
       if (qAction) list = list.filter((x) => x.action === qAction);
       if (qFrom) list = list.filter((x) => x.ts >= qFrom);
       if (qTo) list = list.filter((x) => x.ts <= qTo);
-      list.sort((a, b) => b.ts - a.ts);
-      const limit = Math.min(Number(url.searchParams.get('limit') || 500), 2000);
-      return sendJson(res, 200, { items: list.slice(0, limit), total: list.length });
+      list.reverse().sort((a, b) => b.ts - a.ts);
+      const limit = Math.min(Math.max(1, Math.trunc(Number(url.searchParams.get('limit'))) || 500), 2000);
+      const offset = Math.max(0, Math.trunc(Number(url.searchParams.get('offset'))) || 0);
+      const items = list.slice(offset, offset + limit);
+      const needsProductName = row => row.table === 'products' && row.recordId &&
+        (!row.summary || ['更新产品档案', '停用产品', '合并产品，原档案和旧报价快照保留', '整理历史报价明细'].includes(row.summary));
+      const legacyProducts = new Set(items.filter(needsProductName).map(row => row.recordId));
+      if (legacyProducts.size) {
+        const products = await readJson(PRODUCTS_FILE, []).catch(() => []);
+        const subjects = new Map(products.filter(product => legacyProducts.has(product.id))
+          .map(product => [product.id, auditSubject('products', product)]));
+        // 当前名称仅帮助定位历史记录，不能替代当时未记录的改动。
+        for (let i = 0; i < items.length; i++) {
+          const row = items[i];
+          if (needsProductName(row) && subjects.has(row.recordId)) items[i] = { ...row, currentSubject: subjects.get(row.recordId) };
+        }
+      }
+      return sendJson(res, 200, { items, total: list.length });
     }
 
     // 报价内一键建档：同权限范围内按公司名去重，写锁避免重复点击/并发创建重复客户。
@@ -1668,6 +1842,7 @@ async function handleRequest(req, res, url, p, method) {
       const idx = list.findIndex((c) => c.id === cm[1]);
       if (idx === -1) return sendJson(res, 404, { error: 'not found' });
       if (!canAccessRecord(user, list[idx].owner)) return sendJson(res, 403, { error: '无权限操作该记录' });
+      res._auditBefore = list[idx];
       if (method === 'DELETE') {
         list.splice(idx, 1);
         await writeJson(CLIENTS_FILE, list);
@@ -1683,10 +1858,15 @@ async function handleRequest(req, res, url, p, method) {
     // Bulk field update: one request and one SQL UPDATE for all authorized rows.
     if (p === '/api/orders/batch' && method === 'PATCH') {
       const body = await readBody(req);
-      if (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 5000 || body.ids.some(id => typeof id !== 'string' || !/^[\w-]+$/.test(id))) return sendJson(res, 400, {error:'请选择 1–5000 笔有效订单'});
-      const ids = [...new Set(body.ids)], input = body.patch;
-      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['status','owner','ownerName'].includes(k))) return sendJson(res, 400, {error:'不支持的批量修改字段'});
+      const ids = bulkRecordIds(body?.ids);
+      if (!ids) return sendJson(res, 400, {error:'请选择 1–5000 笔有效订单'});
+      const input = body.patch;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['status','owner','ownerName','orderCategory'].includes(k))) return sendJson(res, 400, {error:'不支持的批量修改字段'});
       const patch = {updatedAt:Date.now()};
+      if ('orderCategory' in input) {
+        try { patch.orderCategory = normalizeSalesFields({orderCategory:input.orderCategory}).orderCategory; }
+        catch (error) { return sendJson(res,400,{error:error.message}); }
+      }
       if ('status' in input) {
         if (![...orderWorkflow.statuses,...orderWorkflow.legacyStatuses].includes(input.status)) return sendJson(res, 400, {error:'无效订单状态'});
         patch.status = input.status;
@@ -1697,7 +1877,12 @@ async function handleRequest(req, res, url, p, method) {
         patch.owner = target.id; patch.ownerName = target.name || '';
       }
       if (Object.keys(patch).length === 1) return sendJson(res, 400, {error:'请选择修改字段'});
-      if (STORAGE_MODE === 'mysql') {const result=await dal.patchOrders(ids,patch,owner=>canAccessRecord(user,owner));await syncInquiryStages(user);return sendJson(res,200,result);}
+      const affectsInquiry = 'status' in patch || 'owner' in patch;
+      if (STORAGE_MODE === 'mysql') {
+        const result = await dal.patchOrders(ids,patch,owner=>canAccessRecord(user,owner));
+        if (affectsInquiry && result.succeeded.length) await syncInquiryStages(user);
+        return sendJson(res,200,result);
+      }
       const list = await readJson(ORDERS_FILE), succeeded = [], failed = [];
       for (const id of ids) {
         const row = list.find(o => o.id === id);
@@ -1705,7 +1890,10 @@ async function handleRequest(req, res, url, p, method) {
         else if (!canAccessRecord(user,row.owner)) failed.push({id,reason:'无修改权限'});
         else { Object.assign(row,patch); succeeded.push(id); }
       }
-      if (succeeded.length) {await writeJson(ORDERS_FILE,list);await syncInquiryStages(user);}
+      if (succeeded.length) {
+        await writeJson(ORDERS_FILE,list);
+        if (affectsInquiry) await syncInquiryStages(user);
+      }
       return sendJson(res,200,{succeeded,failed,patch});
     }
 
@@ -1737,44 +1925,145 @@ async function handleRequest(req, res, url, p, method) {
       return sendJson(res,200,plan);
     }
 
+    if (p === '/api/orders/exchange' && method === 'GET') {
+      const rows = visibleRecords(await readJson(ORDERS_FILE),user);
+      return sendJson(res,200,rows.filter(row => row.orderFx)
+        .map(({id,updatedAt,orderFx}) => ({id,updatedAt,orderFx})));
+    }
+
     // 订单 CRUD
-    if (p === '/api/orders') {
+    const aiOrderImport = p === '/api/orders/ai-import' && method === 'POST';
+    if (p === '/api/orders' || aiOrderImport) {
       if (method === 'GET') {
         const all = await readJson(ORDERS_FILE);
         const va = buildVisibleOwners(user);
-        return sendJson(res, 200, va ? all.filter((o) => va.has(o.owner)) : all);
+        const visible = va ? all.filter((o) => va.has(o.owner)) : all;
+        return sendJson(res,200,visible.map(order => ({...order,orderFx:order.orderFx ?? null})));
       }
       if (method === 'POST') {
-        let body = await readBody(req);
+        const input = await readBody(req);
+        let body = input, updates, confirmation;
+        if (aiOrderImport) {
+          ({ updateFields: updates, confirmation, ...body } = input);
+          if (!Array.isArray(updates) || updates.some(key => !Object.hasOwn(aiOrderUpdateFields,key)) || !quoteNumberKey(body.orderNo)) {
+            return sendJson(res,400,{error:'请填写有效订单编号并核对识别结果'});
+          }
+        }
         try { body = normalizeOrderFields(body); } catch (error) { return sendJson(res,400,{error:error.message}); }
         const list = await readJson(ORDERS_FILE);
+        if (aiOrderImport) {
+          const matches = ordersWithNumber(list,body.orderNo);
+          if (matches.length > 1) return sendJson(res,409,{error:'同编号存在多笔历史订单，请先在订单列表核对。'});
+          const order = matches[0];
+          if (order) {
+            if (!canAccessRecord(user,order.owner)) return sendJson(res,409,{error:'订单编号已存在，当前账号无权更新该订单。'});
+            if (confirmation && confirmation.id !== order.id) {
+              return sendJson(res,409,{error:'同编号对应的订单已变动，请返回表单重新核对。'});
+            }
+            let update;
+            try { update = aiOrderUpdate(order,body,updates); }
+            catch (error) { return sendJson(res,400,{error:error.message}); }
+            const { patch, changes } = update;
+            const {orderFx, ...orderForReview} = order;
+            const stamp = crypto.createHash('sha256').update(JSON.stringify([orderForReview,patch])).digest('hex');
+            if (!confirmation || confirmation.stamp !== stamp) {
+              return sendJson(res,409,{
+                code:'AI_ORDER_CONFIRM_UPDATE', review:{id:order.id,stamp,orderNo:order.orderNo,
+                  clientName:order.clientName, ownerName:order.ownerName, changes, stale:!!confirmation}
+              });
+            }
+            if (!changes.length) return sendJson(res,200,order);
+            const next = {...order,...patch,updatedAt:Date.now()};
+            if (Object.hasOwn(patch,'clientName') && order.quoteId) {
+              const quote = (await readJson(QUOTATIONS_FILE)).find(row=>row.id===order.quoteId);
+              if (quote && !sameCustomer(next,quote)) return sendJson(res,400,{error:'识别的客户与关联报价不一致，请核对原订单。'});
+            }
+            if (patch.clientName || patch.status) await validateInquiryLink(next,user,'order');
+            assignOrderExchange(next,order);
+            const products = patch.items ? await attachOrderCatalogProducts(next) : null;
+            list[list.indexOf(order)] = next;
+            await saveOrderWithCatalog(list,next,products);
+            // The order is already saved. A follow-up sync failure must not invite a duplicate save.
+            await syncInquiryStages(user).catch(error=>console.error('[ai-order] 询盘联动失败',error.message));
+            logAudit(user,'update','orders',order.id,'AI 识别覆盖更新 · '+changes.map(change=>change.label).join('、'));
+            return sendJson(res,200,next);
+          }
+          if (confirmation) return sendJson(res,409,{error:'原订单已不存在或编号已变动，请返回表单重新核对。'});
+        }
+        if (rejectDuplicateOrderNumber(res, list, body.orderNo)) return;
         const now = Date.now();
         const item = { id: genId(), createdAt: now, updatedAt: now, ...withOwner(body, user) };
         await validateInquiryLink(item,user,'order');
+        assignOrderExchange(item);
+        const products = await attachOrderCatalogProducts(item);
         list.push(item);
-        await writeJson(ORDERS_FILE, list);
+        await saveOrderWithCatalog(list,item,products);
         await syncInquiryStages(user);
+        if (aiOrderImport) logAudit(user,'create','orders',item.id,'AI 识别新增');
         return sendJson(res, 201, item);
       }
     }
+    const productLink = p.match(/^\/api\/orders\/([\w-]+)\/product-link$/);
+    if (productLink && method === 'PATCH') {
+      const body = await readBody(req), orders = await readJson(ORDERS_FILE);
+      const index = orders.findIndex(order => order.id === productLink[1]);
+      const order = orders[index];
+      if (!order) return sendJson(res,404,{error:'订单不存在'});
+      if (!canAccessRecord(user,order.owner)) return sendJson(res,403,{error:'无修改权限'});
+      const {itemKey, isCharge, productMatcher} = globalThis.FTWOrderProducts;
+      const item = Number.isInteger(body?.index) && Array.isArray(order.items) ? order.items[body.index] : null;
+      if (!item || typeof item !== 'object' || itemKey(item) !== body.expected) {
+        return sendJson(res,409,{error:'订单产品已修改，请刷新后重试'});
+      }
+      if (isCharge(item)) return sendJson(res,400,{error:'费用行不能关联为产品'});
+      const current = await readJson(PRODUCTS_FILE), matcher = productMatcher(current);
+      let product, products = null;
+      if (body.product) {
+        const groups = productCategoryGroups(await readJson(path.join(DATA_DIR, 'product-category-settings.json'), []));
+        const fields = validateProduct(body.product, {}, groups);
+        const match = matcher.match({name:fields.name,model:fields.model,unit:fields.unit});
+        if (match.product || match.ambiguous || (match.hasCandidates && !fields.model)) {
+          return sendJson(res,409,{error:'产品库已有相似档案，请关联现有产品，或填写能区分的名称和型号'});
+        }
+        product = {...fields,id:genId(),status:fields.status||'待完善',source:'订单明细',
+          owner:user.id,ownerName:user.name,createdAt:Date.now(),updatedAt:Date.now()};
+        products = STORAGE_MODE === 'mysql' ? [product] : [...current,product];
+      } else {
+        product = matcher.byLink(body.productId);
+        if (!product || product.status === '停用') return sendJson(res,400,{error:'产品不存在或已停用'});
+      }
+      const items = order.items.slice();
+      items[body.index] = {...item,productId:product.id};
+      const next = {...order,items,updatedAt:Date.now()};
+      orders[index] = next;
+      await saveOrderWithCatalog(orders,next,products);
+      if (products) logAudit(user,'create','products',product.id,product.name);
+      logAudit(user,'update','orders',order.id,'关联产品档案');
+      return sendJson(res,200,{product});
+    }
+
     const om = p.match(/^\/api\/orders\/([\w-]+)$/);
     if (om && (method === 'PUT' || method === 'DELETE')) {
       const list = await readJson(ORDERS_FILE);
       const idx = list.findIndex((o) => o.id === om[1]);
       if (idx === -1) return sendJson(res, 404, { error: 'not found' });
       if (!canAccessRecord(user, list[idx].owner)) return sendJson(res, 403, { error: '无权限操作该记录' });
+      res._auditBefore = list[idx];
       if (method === 'DELETE') {
-        list.splice(idx, 1);
-        await writeJson(ORDERS_FILE, list);
-        await syncInquiryStages(user);
+        await deleteSalesDocument('orders', list[idx].id, list, user);
         return sendJson(res, 200, { ok: true });
       }
       let body = await readBody(req);
         try { body = normalizeOrderFields(body); } catch (error) { return sendJson(res,400,{error:error.message}); }
-      const nextOrder={...list[idx],...body,id:om[1],updatedAt:Date.now()};
+      const previous = list[idx];
+      if ('orderNo' in body && quoteNumberKey(body.orderNo) !== quoteNumberKey(previous.orderNo)
+          && rejectDuplicateOrderNumber(res, list, body.orderNo, previous.id)) return;
+      const nextOrder={...previous,...body,id:om[1],updatedAt:Date.now()};
       await validateInquiryLink(nextOrder,user,'order');
+      assignOrderExchange(nextOrder,previous);
+      const products = 'items' in body ? await attachOrderCatalogProducts(nextOrder) : null;
       list[idx]=nextOrder;
-      await writeJson(ORDERS_FILE, list);
+      await saveOrderWithCatalog(list,nextOrder,products);
       await syncInquiryStages(user);
       return sendJson(res, 200, list[idx]);
     }
@@ -1793,12 +2082,14 @@ async function handleRequest(req, res, url, p, method) {
       if (order && (!canAccessRecord(user,order.owner) || !sameCustomer(quote,order))) return sendJson(res,403,{error:'无权关联该订单或订单客户不一致'});
       if (order?.quoteId && order.quoteId !== quote.id) return sendJson(res,409,{error:'关联订单已属于其他报价，请先核对'});
       if (!order && quote.orderId) return sendJson(res,409,{error:'原关联订单不存在，请先核对订单关联'});
+      if (order && rejectDuplicateOrderNumber(res, orders, order.orderNo, order.id)) return;
       const created = !order, now = Date.now();
+      let products;
       if (created) {
         if (body.baseVersion != null && Number(body.baseVersion) !== (Number(quote.version)||1)) return sendJson(res,409,{error:'此报价已被修改，请刷新后再转订单'});
         const orderNo = String(quote.quoteNo||'').trim();
         if (!orderNo) return sendJson(res,400,{error:'请先填写报价单号，再转订单'});
-        if (orders.some(o => quoteNumberKey(o.orderNo) === quoteNumberKey(orderNo))) return sendJson(res,409,{error:'该编号已有订单，请先核对已有订单，避免重复创建'});
+        if (rejectDuplicateOrderNumber(res, orders, orderNo)) return;
         if (!Array.isArray(quote.items) || !quote.items.length || quote.items.some(it => !it || !String(it.name||'').trim() || it.qty==null || it.qty==='' || !Number.isFinite(Number(it.qty)) || Number(it.qty)<=0 || it.unitPrice==null || it.unitPrice==='' || !Number.isFinite(Number(it.unitPrice)) || Number(it.unitPrice)<0)) return sendJson(res,400,{error:'请先补齐报价产品名称、有效数量和单价，再转订单'});
         const client = (await readJson(CLIENTS_FILE)).find(c => c.id === quote.clientId || (!quote.clientId && c.company === quote.clientName));
         if (client && !canAccessRecord(user,client.owner)) return sendJson(res,403,{error:'无权限关联该客户'});
@@ -1807,6 +2098,7 @@ async function handleRequest(req, res, url, p, method) {
         if (!Number.isFinite(delivery.getTime())) return sendJson(res,400,{error:'报价交货期无效，请先修改报价'});
         order = normalizeSalesFields({
           id:genId(),createdAt:now,updatedAt:now,orderNo,quoteId:quote.id,inquiryId:quote.inquiryId||null,
+          orderCategory:quote.orderCategory||null,
           clientName:quote.clientName||'',clientId:client?.id||quote.clientId||null,country:client?.country||quote.country||'',
           owner:quote.owner||user.id,ownerName:quote.ownerName||user.name||'',status:'待确认',
           currency:quote.currency||'USD',amount:quote.items.reduce((sum,it)=>sum+Number(it.qty)*Number(it.unitPrice),0),
@@ -1815,17 +2107,62 @@ async function handleRequest(req, res, url, p, method) {
         });
         if (!Number.isFinite(order.amount)) return sendJson(res,400,{error:'报价金额无效，请先核对明细'});
         await validateInquiryLink(order,user,'order');
+        assignOrderExchange(order);
+        products = await attachOrderCatalogProducts(order);
         orders.push(order);
       } else if (!order.quoteId) {
-        order = {...order,quoteId:quote.id,updatedAt:now};
+        order = {...order,quoteId:quote.id,orderCategory:normalizeOrderCategory(order.orderCategory||quote.orderCategory)||null,updatedAt:now};
         await validateInquiryLink(order,user,'order');
         orders[orders.findIndex(o=>o.id===order.id)] = order;
       }
       quotes[index] = reviseQuote(quote,{status:'已转订单',orderId:order.id},user,now);
       const inquiries = await readJson(INQ_FILE);
       const synced = reconcileInquiries(inquiries,quotes,orders,{now,actor:user.name||'系统联动',canAccess:r=>canAccessRecord(user,r.owner)});
-      await quoteOrderStore.commit({orders,quotations:quotes,inquiries:synced.inquiries});
+      await quoteOrderStore.commit({orders,quotations:quotes,inquiries:synced.inquiries,...(products?{products}:{})});
       return sendJson(res,created?201:200,{order,quotation:quotes[index],created});
+    }
+
+    if (p === '/api/quotations/batch' && method === 'PATCH') {
+      const body = await readBody(req), ids = bulkRecordIds(body?.ids);
+      if (!ids) return sendJson(res,400,{error:'请选择 1–5000 份有效报价'});
+      const input = body.patch;
+      if (!input || typeof input !== 'object' || Array.isArray(input) ||
+          Object.keys(input).length !== 1 || !Object.hasOwn(input, 'orderCategory')) {
+        return sendJson(res,400,{error:'请选择要修改的订单分类'});
+      }
+      let patch;
+      try { patch = normalizeSalesFields(input); }
+      catch (error) { return sendJson(res,400,{error:error.message}); }
+
+      const list = await readJson(QUOTATIONS_FILE), byId = new Map(list.map((quote, index) => [quote.id, index]));
+      const succeeded = [], failed = [], changed = [], now = Date.now();
+      for (const id of ids) {
+        const index = byId.get(id), quote = list[index];
+        if (!quote || !canAccessRecord(user,quote.owner)) {
+          failed.push({id,reason:quote ? '无修改权限' : '报价不存在'});
+          continue;
+        }
+        // A repeated request may arrive after the previous response was lost.
+        if ((normalizeOrderCategory(quote.orderCategory) || null) === patch.orderCategory) {
+          succeeded.push(id);
+          continue;
+        }
+        const baseVersion = Object.hasOwn(body.baseVersions || {}, id) ? body.baseVersions[id] : undefined;
+        try {
+          const next = reviseQuote(quote,{...patch,baseVersion},user,now);
+          list[index] = next;
+          changed.push(next);
+          succeeded.push(id);
+        } catch (error) {
+          if (error.status !== 409) throw error;
+          failed.push({id,reason:error.message});
+        }
+      }
+      if (changed.length) {
+        if (STORAGE_MODE === 'mysql') await quoteInquiryStore.commit({quotations:changed});
+        else await writeJson(QUOTATIONS_FILE,list);
+      }
+      return sendJson(res,200,{succeeded,failed,patch});
     }
 
     // 报价单 CRUD（项目型报价：支持分项、版本、状态、关联询盘/订单）
@@ -1846,6 +2183,8 @@ async function handleRequest(req, res, url, p, method) {
         if(body.status==='已转订单'&&matches[0]?.status!=='已转订单')return sendJson(res,409,{error:'请使用“转为订单”创建并关联订单，不能仅修改为已转订单'});
         let item;
         if(matches.length){
+          res._auditAction = 'update';
+          res._auditBefore = matches[0];
           const previous=matches[0],patch={...body,quoteNo:previous.quoteNo,owner:previous.owner,ownerName:previous.ownerName};
           for(const key of Object.keys(patch))if(patch[key]==null||patch[key]==='')delete patch[key];
           try{item=reviseQuote(previous,await enrichQuoteCatalog(patch,user,previous),user,now);}catch(error){return sendJson(res,error.status||400,{error:error.message});}
@@ -1864,10 +2203,9 @@ async function handleRequest(req, res, url, p, method) {
       const idx = list.findIndex((q) => q.id === qm[1]);
       if (idx === -1) return sendJson(res, 404, { error: 'not found' });
       if (!canAccessRecord(user, list[idx].owner)) return sendJson(res, 403, { error: '无权限操作该记录' });
+      res._auditBefore = list[idx];
       if (method === 'DELETE') {
-        list.splice(idx, 1);
-        await writeJson(QUOTATIONS_FILE, list);
-        await syncInquiryStages(user);
+        await deleteSalesDocument('quotations', list[idx].id, list, user);
         return sendJson(res, 200, { ok: true });
       }
       const body = await readBody(req);
@@ -1946,6 +2284,7 @@ async function handleRequest(req, res, url, p, method) {
       const idx = list.findIndex((o) => o.id === im[1]);
       if (idx === -1) return sendJson(res, 404, { error: 'not found' });
       if (!canAccessRecord(user, list[idx].owner)) return sendJson(res, 403, { error: '无权限操作该询盘' });
+      res._auditBefore = list[idx];
       if (method === 'DELETE') {
         list.splice(idx, 1);
         await writeJson(INQ_FILE, list);
@@ -2087,6 +2426,7 @@ async function handleRequest(req, res, url, p, method) {
       const list = await readJson(SUPP_FILE);
       const idx = list.findIndex((o) => o.id === supm[1]);
       if (idx === -1) return sendJson(res, 404, { error: 'not found' });
+      res._auditBefore = list[idx];
       if (method === 'DELETE') {
         const old = list[idx];
         list.splice(idx, 1); await writeJson(SUPP_FILE, list);
@@ -2410,10 +2750,12 @@ async function handleRequest(req, res, url, p, method) {
             if(!orderWorkflow.isDeal(o))continue;
             let date=String(o.orderDate||'').trim();if(!date&&o.createdAt){const d=new Date(o.createdAt);if(!isNaN(d))date=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
             const d=new Date(date+'T00:00:00Z');if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||isNaN(d)||d.toISOString().slice(0,10)!==date){undatedCount++;continue;}
-            const row=monthly[date.slice(0,7)] ||= {count:0,invalidCount:0,amounts:{}};row.count++;
+            const row=monthly[date.slice(0,7)] ||= {count:0,invalidCount:0,fxPendingCount:0,cny:0,amounts:{}};row.count++;
             const n=Number(o.amount),currency=String(o.currency||'').toUpperCase();
             if(!Number.isFinite(n)||n<=0||!currency){row.invalidCount++;continue;}
             row.amounts[currency]=(row.amounts[currency]||0)+n;
+            const cny = ['CNY','RMB'].includes(currency) ? n : o.orderFx?.amountCny;
+            if (Number.isFinite(cny)) row.cny += cny; else row.fxPendingCount++;
           }
           response.actual={monthly,undatedCount};
         }
@@ -2596,13 +2938,19 @@ async function handleRequest(req, res, url, p, method) {
         resolveAiCfg: body => resolveAiCfg(user.role === 'admin' ? body : {}), joinUrl, aiHeaders, abortAfter, aiErrMsg,
         readJson, buildVisibleOwners, canAccessRecord,
         files: { CLIENTS_FILE, INQ_FILE, ORDERS_FILE, QUOTATIONS_FILE, COMM_FILE, TASKS_FILE, CONTACTS_FILE },
+        readProducts: () => readJson(PRODUCTS_FILE, []),
+        visibleProductHistory: async () => visibleHistory(await readJson(path.join(DATA_DIR, "product-history.json"), []), user, await readJson(CLIENTS_FILE)),
       });
     }
 
     // ---------- AI 对话代理（支持流式） ----------
     if (p === '/api/ai/chat' && method === 'POST') {
       const body = await readBody(req);
-      const cfg = await resolveAiCfg(user.role === 'admin' ? body : {});
+      const localOnly = body.localOnly === true;
+      const cfg = await resolveAiCfg(!localOnly && user.role === 'admin' ? body : {});
+      if (localOnly && !isLocalAiEndpoint(cfg.baseUrl)) {
+        return sendJson(res, 400, { error: '请在 AI 助手设置中配置内网模型地址（如 Ollama 的局域网 IP）后重试' });
+      }
       const payload = {
         model: cfg.model,
         messages: body.messages || [],
@@ -2624,6 +2972,7 @@ async function handleRequest(req, res, url, p, method) {
           headers: { 'Content-Type': 'application/json', ...aiHeaders(cfg) },
           body: JSON.stringify(payload),
           signal: abortAfter(cfg.timeout || 120000),
+          redirect: localOnly ? 'error' : 'follow',
         });
 
         if (!upstream.ok) {
@@ -2946,6 +3295,11 @@ async function handleRequest(req, res, url, p, method) {
 
 releaseNotice = await createReleaseNotice(__dirname);
 await ensureStore();
+await orderExchange.load().catch(error => console.error('[order-fx cache]',error.message));
+try {
+  const cached = await jsonRead(LIVE_RATES_FILE,null);
+  if (cached?.base === 'USD' && cached.rates && Number.isFinite(cached.updated)) liveRates.set('USD',cached);
+} catch (error) { console.error('[live-fx cache]',error.message); }
 await catalogStore.recover();
 await quoteInquiryStore.recover();
 await quoteOrderStore.recover();
@@ -2962,6 +3316,9 @@ if(inquiryLinkUpdates.length)console.log("[inquiry-links] 已同步明确关联�
 server.listen(PORT, () => {
   console.log(`外贸CRM系统已启动: http://localhost:${PORT}`);
   console.log(`数据目录: ${DATA_DIR}`);
+  scheduleOrderExchange(0);
+  setInterval(() => scheduleOrderExchange(0),60000).unref();
+  getRates('USD',DEFAULT_RATE_SYMBOLS);
 });
 
 // 优雅退出：先把内存里的审计队列刷盘，再退出（避免 SIGTERM 丢失最后几条日志）

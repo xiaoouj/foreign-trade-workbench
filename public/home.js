@@ -29,7 +29,9 @@ function dashStatus(sources) {
   return sources.some(source => dashSources.get(source) === 'pending' || dashPending.get(source)) ? 'pending' : 'ready';
 }
 function ftwDashFeedback() {
-  window.ftwClientFeedback?.(dashStatus(['core']));
+  const coreStatus = dashStatus(['core']);
+  window.ftwClientFeedback?.(coreStatus);
+  window.loadProdStats?.();
   const groups = [
     ['#statFollow', ['inquiries']], ['#statQuotes', ['quotes']],
     ['#statClients', ['core']], ['#statTasksToday', ['tasks']],

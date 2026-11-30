@@ -28,6 +28,17 @@ test('workflow APIs preserve actual payments and cancelled history, and company 
   let rows=await call('/api/orders');assert.equal(rows.length,1);assert.equal(rows[0].status,'已取消');
   assert.equal((await request('/api/orders/'+order.id,'PUT',{status:'bad'})).status,400);
   assert.equal((await request('/api/orders','POST',{status:'bad'})).status,400);
+  assert.equal((await request('/api/orders/'+order.id,'PUT',{orderCategory:'其他'})).status,400);
+  const classified=await call('/api/orders/'+order.id,'PUT',{orderCategory:'通用输送设备类'});
+  assert.equal(classified.status,'已取消');
+  assert.equal((await call('/api/orders'))[0].orderCategory,'通用输送设备类');
+  assert.equal((await call('/api/orders/'+order.id,'PUT',{orderCategory:''})).orderCategory,null);
+  assert.equal((await request('/api/orders/batch','PATCH',{ids:[order.id],patch:{orderCategory:'其他'}})).status,400);
+  const categorized=await call('/api/orders/batch','PATCH',{ids:[order.id,'missing'],patch:{orderCategory:'通用配件'}});
+  assert.deepEqual(categorized.succeeded,[order.id]);
+  assert.deepEqual(categorized.failed,[{id:'missing',reason:'订单不存在'}]);
+  assert.equal((await call('/api/orders'))[0].orderCategory,'通用配件');
+
   assert.equal((await request('/api/orders/batch','PATCH',{ids:[order.id],patch:{status:'bad'}})).status,400);
   for(const status of ['待收预付款','待收尾款','待发货']){
     const result=await call('/api/orders/batch','PATCH',{ids:[order.id],patch:{status}});assert.deepEqual(result.succeeded,[order.id]);

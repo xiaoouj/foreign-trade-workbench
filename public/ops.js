@@ -414,8 +414,9 @@ function renderFinance() {
   const orderPayments = orders.filter(o => !FTWOrderWorkflow.isCancelled(o)).map(o => ({...o,payment:FTWOrderWorkflow.payment(o)}));
   const knownPayments = orderPayments.filter(o => o.payment.known);
   const unknownPayments = orderPayments.length - knownPayments.length;
-  const orderRecv = knownPayments.reduce((s,o) => s + (finCny(o.payment.outstanding,o.currency)||0),0);
-  const orderCollected = knownPayments.reduce((s,o) => s + (finCny(o.payment.received,o.currency)||0),0);
+  const orderRecv = knownPayments.reduce((s,o) => s + (orderCny(o,o.payment.outstanding)||0),0);
+  const orderCollected = knownPayments.reduce((s,o) => s + (orderCny(o,o.payment.received)||0),0);
+  const pendingRate = knownPayments.filter(o => orderCny(o) == null).length;
   recv += orderRecv;
   collected += orderCollected;
   const sumEl = document.querySelector('#finSummary');
@@ -424,7 +425,7 @@ function renderFinance() {
     <div class="stat-card"><div class="stat-num">${fmtMoney(collected)}</div><div class="stat-label">已收</div></div>
     <div class="stat-card"><div class="stat-num">${fmtMoney(pay)}</div><div class="stat-label">应付未付</div></div>
     <div class="stat-card"><div class="stat-num">${fmtMoney(paid)}</div><div class="stat-label">已付</div></div>
-    ${(orderRecv || orderCollected) ? `<div class="fin-auto-note">已自动汇总订单：应收未收 ${fmtMoney(orderRecv)} ／ 已收 ${fmtMoney(orderCollected)}（按付款比例，手工记录请勿重复登记同笔款项）</div>` : ''}${unknownPayments ? `<div class="fin-auto-note">${unknownPayments} 笔订单收款资料未登记或金额无效，收款与余额待核对。</div>` : ''}`;
+    ${(orderRecv || orderCollected) ? `<div class="fin-auto-note">已自动汇总订单：应收未收 ${fmtMoney(orderRecv)} ／ 已收 ${fmtMoney(orderCollected)}（按付款比例，手工记录请勿重复登记同笔款项）</div>` : ''}${unknownPayments ? `<div class="fin-auto-note">${unknownPayments} 笔订单收款资料未登记或金额无效，收款与余额待核对。</div>` : ''}${pendingRate ? `<div class="fin-auto-note">${pendingRate} 笔订单待折算，暂未计入订单收款与余额。</div>` : ''}`;
   // 客户维度应收
   const byClient = {};
   for (const f of finances) {
@@ -437,7 +438,7 @@ function renderFinance() {
   // 订单应收并入客户维度
   for (const o of knownPayments) {
     if (o.payment.outstanding > 0) {
-      const c = finCny(o.payment.outstanding, o.currency);
+      const c = orderCny(o,o.payment.outstanding);
       if (c == null) continue;
       byClient[o.clientName || '未指定'] = (byClient[o.clientName || '未指定'] || 0) + c;
     }
@@ -509,7 +510,7 @@ window.loadSuppliers = function () { bindOps(); return _loadSuppliers(); };
 window.loadFinance = function () { bindOps(); return _loadFinance(); };
 // 订单加载完成后刷新财务汇总（订单应收/已收自动并入）
 window.addEventListener('ftw:dataReady', () => { try { renderFinance(); } catch (e) { console.error('finance', e); } });
-window.addEventListener('ftw:ratesReady', () => { try { renderFinance(); } catch (e) { console.error('finance', e); } });
+for (const event of ['ftw:ratesReady','ftw:orderExchangeReady']) window.addEventListener(event, () => { try { renderFinance(); } catch (e) { console.error('finance', e); } });
 // 财务视图激活时重新渲染（保证打开财务页时订单汇总一定正确）
 window.onViewActivated = (function (orig) {
   return function (view) {

@@ -10,6 +10,15 @@
  const dd=(a,b)=>day(a)&&day(b)?Math.round((Date.parse(day(b)+'T00:00:00Z')-Date.parse(day(a)+'T00:00:00Z'))/864e5):0;
  const addDays=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
  const key=s=>String(s||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+ function clientSourceLookup(records) {
+  const byId = new Map(), byName = new Map();
+  for (const client of records) {
+   const name = key(client.company), source = String(client.source || '').trim();
+   if (client.id) byId.set(String(client.id), source);
+   if (name) byName.set(name, byName.has(name) ? '' : source);
+  }
+  return record => (record.clientId ? byId.get(String(record.clientId)) : byName.get(key(record.clientName))) || '';
+ }
  function matches(client,record){if(record.clientId&&client.id)return String(record.clientId)===String(client.id);return !!key(record.clientName)&&key(record.clientName)===key(client.company);}
  const allInquiries=()=>window.__ftwNoticeUser?.id===currentUser?.id&&typeof getAllInquiries==='function'?getAllInquiries():[];
  const allComms=()=>window.__crmCommDataOwner===currentUser?.id&&window.__ftwNoticeUser?.id===currentUser?.id?(window.getAllComms?.()||[]):[];
@@ -26,10 +35,13 @@
  function firstValue(r,names){for(const name of names){const v=r[name];if(v!=null&&String(v).trim())return String(v);}return '';}
  function clientDTO(c){
   const iq=allInquiries().filter(q=>matches(c,q)),active=iq.filter(q=>['新询盘','已报价','等回复','谈判中'].includes(q.status||'新询盘'));
-  const os=allOrders().filter(o=>matches(c,o)&&FTWOrderWorkflow.isDeal(o)),year=today().slice(0,4),annual=os.filter(o=>day(o.orderDate||o.createdAt).startsWith(year));
-  let sum=0,missing=0;for(const o of annual){const v=cny(o.amount,o.currency);if(v==null)missing++;else sum+=v;}
+  const clientOrders=allOrders().filter(o=>matches(c,o));
+  const year=today().slice(0,4), orderDay=o=>day(o.orderDate||o.createdAt);
+  const annualOrderCount=clientOrders.filter(o=>!FTWOrderWorkflow.isCancelled(o)&&orderDay(o).startsWith(year)).length;
+  const os=clientOrders.filter(FTWOrderWorkflow.isDeal),annual=os.filter(o=>orderDay(o).startsWith(year));
+  let sum=0,missing=0;for(const o of annual){const v=orderCny(o);if(v==null)missing++;else sum+=v;}
   const recent=lastContact(c),created=day(c.createdAt),phase=typeof phaseOf==='function'?phaseOf(c):(c.phase||'未补充'),grade=c.grade||c.level||(typeof gradeOf==='function'?gradeOf(c.stage):c.stage)||'';
-  return {i:c.id,raw:c,n:c.company||'未命名客户',k:c.country||'',ct:c.contactName||'',st:c.stage||'',ph:phase,src:c.source||'',o:ownerLabel(c),oid:c.owner||'__unassigned__',cr:created,lvl:grade==='-'?'':grade,avn:sum,annualMissing:missing,star:!!c.star,act:active.length,iqs:iq.filter(q=>['新询盘','已报价','等回复','谈判中'].includes(q.status||'新询盘')).map(inquiryDTO),lf:recent,nf:day(c.nextFollowUp),late:!!day(c.nextFollowUp)&&day(c.nextFollowUp)<=today(),newc:!!created&&dd(created,today())>=0&&dd(created,today())<=30,stale:!!(recent||created)&&dd(recent||created,today())>30,ph2:c.contactPhone||'',em:c.contactEmail||'',biz:firstValue(c,['mainBusiness','business','businessDescription','主营业务']),typ:firstValue(c,['customerType','type','客户类型']),buy:firstValue(c,['purchaseProducts','productInterest','采购产品']),reg:firstValue(c,['region','area','地区']),freq:firstValue(c,['followFrequency','followInterval','跟进频率']),first:os.map(o=>day(o.orderDate||o.createdAt)).filter(Boolean).sort()[0]||'',lastord:os.map(o=>day(o.orderDate||o.createdAt)).filter(Boolean).sort().at(-1)||'',hasOrder:os.length>0};
+  return {i:c.id,raw:c,n:c.company||'未命名客户',k:c.country||'',ct:c.contactName||'',st:c.stage||'',ph:phase,src:c.source||'',o:ownerLabel(c),oid:c.owner||'__unassigned__',cr:created,lvl:grade==='-'?'':grade,avn:sum,annualMissing:missing,annualOrderCount,star:!!c.star,act:active.length,iqs:iq.filter(q=>['新询盘','已报价','等回复','谈判中'].includes(q.status||'新询盘')).map(inquiryDTO),lf:recent,nf:day(c.nextFollowUp),late:!!day(c.nextFollowUp)&&day(c.nextFollowUp)<=today(),newc:!!created&&dd(created,today())>=0&&dd(created,today())<=30,stale:!!(recent||created)&&dd(recent||created,today())>30,ph2:c.contactPhone||'',em:c.contactEmail||'',biz:firstValue(c,['mainBusiness','business','businessDescription','主营业务']),typ:firstValue(c,['customerType','type','客户类型']),buy:firstValue(c,['purchaseProducts','productInterest','采购产品']),reg:firstValue(c,['region','area','地区']),freq:firstValue(c,['followFrequency','followInterval','跟进频率']),first:os.map(o=>day(o.orderDate||o.createdAt)).filter(Boolean).sort()[0]||'',lastord:os.map(o=>day(o.orderDate||o.createdAt)).filter(Boolean).sort().at(-1)||'',hasOrder:os.length>0};
  }
  function inquiryDTO(q){const links=typeof inquiryLinkedRows==='function'?inquiryLinkedRows(q):{quotes:[],orders:[]};return {i:q.id,id:q.id,raw:q,c:typeof displayClientName==='function'?displayClientName(q):(q.clientName||q.contactName||'未命名客户'),k:q.country||'',src:q.source||'',d:day(q.receivedAt||q.createdAt),p:q.product||'',m:q.model||'',s:q.status||'新询盘',a:number(q.expectedAmount),hasAmount:number(q.expectedAmount)!=null,invalidAmount:q.expectedAmount!=null&&String(q.expectedAmount).trim()!==''&&number(q.expectedAmount)==null,cur:q.currency||'USD',o:ownerLabel(q),oid:q.owner||'__unassigned__',nf:day(q.nextFollowAt),lf:day(q.lastFollowAt),why:q.lastStageReason||'',nq:links.quotes.length,no:links.orders.length,links,cid:q.clientId||'',won:day(q.wonAt),sample:q.sampleStatus||q.sample||'',age:dd(q.receivedAt||q.createdAt,today())};}
  function csv(filename,headers,rows){const quote=v=>'"'+String(v??'').replace(/^[\s\u0000-\u001f]*[=+@-]/,m=>"'"+m).replace(/"/g,'""')+'"';const blob=new Blob(['\ufeff'+[headers,...rows].map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -80,5 +92,13 @@
    if(window.__crmQuoteDataOwner!==actor){try{if(window.getAllQuotations)quotations=[]}catch{}}
    if(window.__crmCommDataOwner!==actor){try{if(window.getAllComms)comms=[]}catch{}}
  });
- window.CRMPrototype={h,ic,today,day,dd,addDays,key,matches,allInquiries,allOrders,allClients,allComms,users:allUsersSafe,ownerLabel,logs,number,cny,fmtW,pct,lastContact,firstValue,clientDTO,inquiryDTO,csv,request,place,options,batch,monitor,wireShell,modalBusy};
+ function pageNav(page,pages,attr,cur,numbersOnly){
+  const show=new Set([1,pages,page-2,page-1,page,page+1,page+2]);if(page<=3)[2,3,4,5].forEach(n=>show.add(n));if(page>=pages-2)[pages-1,pages-2,pages-3,pages-4].forEach(n=>show.add(n));
+  const list=[...show].filter(n=>n>=1&&n<=pages).sort((a,b)=>a-b);let last=0,out='';
+  if(!numbersOnly)out+='<button '+attr+'="'+(page-1)+'" '+(page<=1?'disabled':'')+' aria-label="上一页">‹</button>';
+  for(const n of list){if(last&&n-last>1)out+='<span class="pg-gap" aria-hidden="true">…</span>';last=n;out+='<button '+attr+'="'+n+'" aria-label="第 '+n+' 页"'+(n===page?' aria-current="'+cur+'"':'')+'>'+n+'</button>';}
+  if(!numbersOnly)out+='<button '+attr+'="'+(page+1)+'" '+(page>=pages?'disabled':'')+' aria-label="下一页">›</button>';
+  return out;
+ }
+ window.CRMPrototype={pageNav,h,ic,today,day,dd,addDays,key,matches,clientSourceLookup,allInquiries,allOrders,allClients,allComms,users:allUsersSafe,ownerLabel,logs,number,cny,fmtW,pct,lastContact,firstValue,clientDTO,inquiryDTO,csv,request,place,options,batch,monitor,wireShell,modalBusy};
 })();

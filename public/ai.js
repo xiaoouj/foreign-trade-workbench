@@ -37,6 +37,7 @@ async function getAiConfig() {
 // ---------------- 通用 AI 调用（非流式） ----------------
 async function aiChat(messages, opts = {}) {
   const body = { messages, jsonMode: !!opts.jsonMode };
+  if (opts.localOnly) body.localOnly = true;
   if (opts.temperature != null) body.temperature = opts.temperature;
   const r = await api('/api/ai/chat', { method: 'POST', body: JSON.stringify(body), timeout: opts.timeout || 280000, signal: opts.signal });
   const j = await r.json();
@@ -492,8 +493,8 @@ ${ORDER_SCHEMA_FIELDS.map((f) => '- ' + f).join('\n')}
 - clientName：客户公司名（尽量干净，去掉国家前缀如"泰国"）；没有则填空，不编造客户名称。
 - country：客户所在国家，用中文（如 德国、美国）；不知道则填空。
 - amount：订单金额，纯数字（去掉货币符号和千分位逗号）；没有则填 null，不把单价当总金额。
-- currency：从 ${JSON.stringify(ORDER_CURRENCY_SET)} 中选，默认 "USD"。
-- status：从 ${JSON.stringify(ORDER_STATUS_SET)} 中选，没有明确证据则填 "待确认"。
+- currency：从 ${JSON.stringify(ORDER_CURRENCY_SET)} 中选，没有明确币种就填空字符串。
+- status：从 ${JSON.stringify(ORDER_STATUS_SET)} 中选，没有明确证据就填空字符串。
 - orderDate：下单日期 YYYY-MM-DD，没有填空。
 - deliveryDate：交期 YYYY-MM-DD，没有填空。
 - paymentTerms：付款方式（如 30% deposit + 70% before shipment），没有填空。
@@ -508,20 +509,21 @@ ${ORDER_SCHEMA_FIELDS.map((f) => '- ' + f).join('\n')}
   const obj = parseJsonSafe(content);
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('AI 未返回可解析的结构化结果，请检查接口或换更聪明的模型');
   const out = {};
-  for (const f of ORDER_SCHEMA_FIELDS) out[f] = (obj[f] != null ? obj[f] : (f === 'currency' ? 'USD' : ''));
-  if (!ORDER_CURRENCY_SET.includes(out.currency)) out.currency = 'USD';
-  if (!ORDER_STATUS_SET.includes(out.status)) out.status = '待确认';
+  for (const f of ORDER_SCHEMA_FIELDS) out[f] = obj[f] ?? '';
+  if (!ORDER_CURRENCY_SET.includes(out.currency)) out.currency = '';
+  if (!ORDER_STATUS_SET.includes(out.status)) out.status = '';
   const num = value => {if(value==null||String(value).trim()==='')return null;const n=Number(String(value).replace(/[,，]/g,''));return Number.isFinite(n)&&n>=0?n:null;};
   out.amount=num(obj.amount);
   out.items=(Array.isArray(obj.items)?obj.items:[]).filter(it=>it&&typeof it==='object').map(it=>({name:String(it.name||''),description:String(it.description||it.parameters||''),qty:num(it.qty),unit:String(it.unit||''),unitPrice:num(it.unitPrice)}));
   for(const key of ['orderNo','clientName','country','notes','paymentTerms'])out[key]=typeof out[key]==='string'?out[key]:'';
   for(const key of ['orderDate','deliveryDate'])if(!/^\d{4}-\d{2}-\d{2}$/.test(out[key]))out[key]='';
-  if(out.amount==null && out.items.length && out.items.every(it=>it.qty!=null&&it.unitPrice!=null))out.amount=Number(out.items.reduce((s,it)=>s+it.qty*it.unitPrice,0).toFixed(2));
+  out.amountFromItems = out.amount == null && out.items.length > 0 && out.items.every(it=>it.qty!=null&&it.unitPrice!=null);
+  if (out.amountFromItems) out.amount=Number(out.items.reduce((sum,it)=>sum+it.qty*it.unitPrice,0).toFixed(2));
   return out;
 }
 
 function renderAiOrderPreview(d) {
-  openOrderModal(null,d);
+  openOrderModal(null,d,{aiImport:true});
   $('#modalTitle').textContent='核对 AI 识别的订单';
   const note=document.createElement('p');note.className='field full muted';
   note.textContent='AI 已带入订单信息和 '+d.items.length+' 行产品明细，请核对单号、客户、金额和产品行；缺失内容请补填后保存。';
@@ -867,10 +869,15 @@ async function applyDecComm(d, clientName, channel) {
 async function applyDecOrder(d, clientName) {
   const o = d.order || {};
   const orderNo = String(o.orderNo || '').trim() || ('PO-' + String(clientName || 'X').replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() + '-' + Date.now().toString().slice(-6));
-  await api('/api/orders', { method: 'POST', body: JSON.stringify({
+  const response = await api('/api/orders', { method: 'POST', body: JSON.stringify({
     orderNo: orderNo, clientName: clientName, amount: o.amount || 0,
     currency: o.currency || 'USD', status: '待确认', notes: o.notes || '',
   }) });
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    notifyOrderNumberConflict(response, result);
+    throw new Error(result.error || '订单保存失败');
+  }
   return { ok: true, text: '创建订单「' + orderNo + '」' };
 }
 
@@ -879,7 +886,7 @@ function openAiDeconstruct() {
   openModal('🤖 AI 解构 · 聊天记录自动入系统', `
     <div class="field full">
       <label>粘贴沟通内容（WhatsApp / 微信 / 邮件 / 电话均可，一整段）</label>
-      <textarea id="decRaw" rows="9" placeholder="例：\nAli: Hi, we want to buy a chain conveyor 10m.\n我: Sure, FOB Shanghai USD6200, motor and bracket included.\nAli: OK we will check with our tech team."></textarea>
+      <textarea id="decRaw" rows="9" placeholder="例：\nAli: Hi, we want to buy a chain conveyor 10m.\n我: Sure, FOB Foshan USD6200, motor and bracket included.\nAli: OK we will check with our tech team."></textarea>
     </div>
     <div class="field"><label>沟通通道（用于归档）</label>
       <select id="decChannel"><option>微信</option><option>WhatsApp</option><option>电话</option><option>邮件</option><option selected>其他</option></select>

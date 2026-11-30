@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import './public/product-taxonomy.js';
+import './public/order-products.js';
 
 export const SOURCE_URL = '';
 export const isCatalogManager = user => !!user && ['admin', 'manager'].includes(user.role);
@@ -143,20 +145,46 @@ export function completeness(p) {
   return Math.round([p.name, p.model, p.category, p.unit, p.description, p.nameEn].filter(v => str(v)).length / 6 * 100);
 }
 
-export function validateProduct(input, previous = {}) {
+export function productCategoryGroups(settings = []) {
+  const disabled = new Set(settings.filter(row => row.disabledGroup === true).map(row => row.category));
+  const custom = settings.filter(row => row.customGroup === true && typeof row.category === 'string')
+    .map(row => row.category).sort((a,b) => a.localeCompare(b,'zh-CN'));
+  return [...new Set([...globalThis.FTWProductTaxonomy.groups,...custom])].filter(name => !disabled.has(name));
+}
+
+export function validateProduct(input, previous = {}, groups = globalThis.FTWProductTaxonomy.groups) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw error('产品格式错误');
   const out = {};
-  const limits = { name: 150, nameEn: 200, code: 80, model: 4000, category: 100, unit: 40, description: 12000, descriptionEn: 12000, status: 20, currency: 10, supplierId: 100, leadTime: 100, parameters: 8000, notes: 4000 };
+  const limits = { name: 150, nameEn: 200, code: 80, model: 4000, category: 100, categoryGroup: 100, subcategory: 100, unit: 40, description: 12000, descriptionEn: 12000, status: 20, currency: 10, supplierId: 100, leadTime: 100, parameters: 8000, notes: 4000 };
   for (const [field, limit] of Object.entries(limits)) if (field in input) {
     if (typeof input[field] !== 'string') throw error('字段格式错误：' + field);
     out[field] = input[field].trim(); if (out[field].length > limit) throw error('字段过长：' + field);
   }
+  if (out.categoryGroup === globalThis.FTWProductTaxonomy.unknown) out.subcategory = '';
+  else if (out.categoryGroup && !groups.includes(out.categoryGroup)) throw error('产品大类无效');
   if (!str(out.name ?? previous.name)) throw error('请填写产品名称');
   if ('status' in out && !['在用', '待完善', '停用'].includes(out.status)) throw error('产品状态错误');
+  if ('priceDate' in input) {
+    if (typeof input.priceDate !== 'string' || (input.priceDate && !dateOrBlank(input.priceDate))) throw error('参考价日期无效');
+    out.priceDate = input.priceDate;
+  }
   if ('price' in input) {
     out.price = numberOrNull(input.price);
     if (str(input.price) && (out.price == null || out.price < 0)) throw error('参考价应为非负数字');
     if (out.price != null && !str(out.currency ?? previous.currency)) throw error('设置参考价时请填写币种');
+  }
+  if ('costPrice' in input) {
+    out.costPrice = numberOrNull(input.costPrice);
+    if (str(input.costPrice) && (out.costPrice == null || out.costPrice < 0)) throw error('采购成本价应为非负数字');
+    if (out.costPrice != null) out.costCurrency = str(out.costCurrency ?? previous.costCurrency) || 'CNY';
+  }
+  if ('costCurrency' in input) {
+    out.costCurrency = str(input.costCurrency) || 'CNY';
+    if (out.costCurrency.length > 10) throw error('成本币种格式错误');
+  }
+  if ('costDate' in input) {
+    if (typeof input.costDate !== 'string' || (input.costDate && !dateOrBlank(input.costDate))) throw error('成本日期无效');
+    out.costDate = input.costDate;
   }
   if ('aliases' in input) {
     if (!Array.isArray(input.aliases) || input.aliases.length > 30 || input.aliases.some(x => typeof x !== 'string' || x.length > 150)) throw error('别名格式错误');
@@ -174,6 +202,30 @@ export function validateProduct(input, previous = {}) {
     });
   }
   return out;
+}
+
+// Only well-described, unambiguous order lines become new catalog drafts.
+export function planOrderProducts(order, products, now = Date.now()) {
+  const {itemIdentity, isCharge, productMatcher} = globalThis.FTWOrderProducts;
+  const matcher = productMatcher(products), additions = [];
+  const sensitiveText = /https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:收货|交货|客户)地址|(?:consignee|shipping address|contact person|payment terms)|(?:手机号|联系方式|客户名称)/i;
+  const items = order.items.map(line => {
+    if (!line || typeof line !== 'object' || isCharge(line)) return line;
+    const match = matcher.match(line);
+    if (match.product) return line.productId === match.product.id ? line : {...line,productId:match.product.id};
+    if (match.hasCandidates) return line;
+    const {name,model,unit} = itemIdentity(line);
+    if (classifyLine({name,category:'其他设备'}).disposition !== 'product'
+        || model.length > 4000 || unit.length > 40 || sensitiveText.test(name + ' ' + model)) return line;
+    const product = {
+      id:randomUUID(),name,model,unit,description:model,status:'待完善',source:'订单明细',
+      owner:order.owner || '',ownerName:order.ownerName || '',createdAt:now,updatedAt:now
+    };
+    matcher.add(product);
+    additions.push(product);
+    return {...line,productId:product.id};
+  });
+  return {items,additions};
 }
 
 export function quoteProductLines(items, products, previousItems = []) {

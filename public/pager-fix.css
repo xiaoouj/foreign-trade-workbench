@@ -1,0 +1,3 @@
+html body .pager .pg{display:flex;flex-wrap:wrap;gap:3px;align-items:center;justify-content:flex-end;max-width:100%}
+html body .pager .pg-gap{padding:0 2px;color:var(--muted,#6b7280);user-select:none}
+html body .pager .pg button{min-width:28px;padding-left:6px;padding-right:6px}

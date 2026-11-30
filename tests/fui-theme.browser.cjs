@@ -17,7 +17,7 @@ const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   await page.waitForTimeout(400);await page.screenshot({path:'/tmp/fui-settings.png'});
   await page.reload();await page.locator('#view-settings').waitFor();await page.waitForTimeout(800);assert.equal(await page.locator('html').getAttribute('data-fui'),'1');
-  await page.evaluate(()=>{orders=[{id:'demo',orderNo:'ST06260090',clientName:'Sanbo Group B.V.',ownerName:'管理员',amount:7900,currency:'USD',status:'已收款',orderDate:'2026-08-20'}];switchView('orders');renderOrders();});
+  await page.evaluate(()=>{orders=[{id:'demo',orderNo:'ST96260090',clientName:'Demo Systems B.V.',ownerName:'管理员',amount:7900,currency:'USD',status:'已收款',orderDate:'2026-08-20'}];switchView('orders');renderOrders();});
   await page.waitForTimeout(500);await page.screenshot({path:'/tmp/fui-orders.png'});
   await page.locator('[data-edit-o=demo]').click();await page.locator('#modal .modal-box').waitFor({state:'visible'});await page.waitForTimeout(400);await page.screenshot({path:'/tmp/fui-modal.png'});await page.evaluate(()=>closeModal());await page.waitForTimeout(350);
   await page.setViewportSize({width:715,height:769});await page.screenshot({path:'/tmp/fui-mobile.png'});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

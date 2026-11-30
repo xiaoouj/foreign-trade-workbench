@@ -1,7 +1,16 @@
 // Business validation and authoritative quotation revisions (shared by JSON/MySQL APIs).
+import './public/order-analysis.js';
+const {categories: orderCategories, normalizeOrderCategory} = globalThis.FTWOrderAnalysis;
 const percentageFields = ['productionProgress', 'depositPercent', 'paidPercent'];
 export function normalizeSalesFields(input, fields = percentageFields) {
   const out = { ...input };
+  if ('orderCategory' in out) {
+    if (out.orderCategory === '' || out.orderCategory == null) out.orderCategory = null;
+    else {
+      out.orderCategory = normalizeOrderCategory(out.orderCategory);
+      if (!orderCategories.includes(out.orderCategory)) throw new Error('无效订单分类');
+    }
+  }
   for (const key of fields) {
     if (!(key in out)) continue;
     if (out[key] === '' || out[key] == null) { out[key] = null; continue; }
@@ -15,10 +24,11 @@ export function normalizeSalesFields(input, fields = percentageFields) {
 const fields = {
   quoteNo:'报价单号',clientName:'客户',projectName:'项目',contactName:'联系人',currency:'币种',
   validUntil:'有效期',deliveryDays:'交货期',paymentTerms:'付款条款',depositPercent:'定金比例',
-  tradeTerms:'贸易条款',country:'买方国家',contactEmail:'买方邮箱',contactPhone:'买方电话',website:'买方网站',notes:'备注',items:'产品明细'
+  tradeTerms:'贸易条款',orderCategory:'订单分类',country:'买方国家',contactEmail:'买方邮箱',contactPhone:'买方电话',website:'买方网站',notes:'备注',items:'产品明细'
 };
 const numeric = new Set(['qty','unitPrice','lineAmount','deliveryDays','depositPercent']);
 function canonical(value, key) {
+  if (key === 'orderCategory') return normalizeOrderCategory(value) ?? '';
   if (numeric.has(key)) return value == null || value === '' ? null : Number(value);
   if (Array.isArray(value)) return value.map(item=>canonical(item,''));
   if (value && typeof value==='object') return Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!=null && value[k]!=='').map(k=>[k,canonical(value[k],k)]));

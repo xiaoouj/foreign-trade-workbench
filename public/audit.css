@@ -1,0 +1,122 @@
+#view-audit .audit-page {
+  container: audit / inline-size;
+  min-width: 0;
+  color: var(--ink);
+}
+.audit-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.audit-heading h2 { margin: 0 0 4px; font-size: 23px; }
+.audit-heading p { margin: 0; color: var(--muted, #626d86); font-size: 13px; }
+.audit-filter, .audit-results {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg, 14px);
+}
+.audit-filter {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(112px, 1fr)) auto;
+  align-items: end;
+  gap: 10px 12px;
+  padding: 14px;
+  margin: 0 0 14px;
+}
+.audit-filter label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted, #626d86);
+  font-size: 12px;
+  font-weight: 600;
+}
+#view-audit .audit-filter :is(select, input) { width: 100%; min-width: 0; height: 36px; margin: 0; font-size: 13px; }
+.audit-filter-actions { display: flex; gap: 8px; }
+#view-audit :is(.audit-filter-actions button, #audExport) { height: 36px; white-space: nowrap; }
+.audit-results { overflow: hidden; }
+.audit-results-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+}
+.audit-results-head h3 { margin: 0; font-size: 15px; }
+.audit-results-head span, .audit-footer { color: var(--muted, #626d86); font-size: 12px; }
+.audit-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+.audit-table th, .audit-table td {
+  padding: 10px 14px;
+  vertical-align: top;
+  text-align: left;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.audit-table th {
+  background: var(--bg, #f4f6fb);
+  color: var(--muted, #626d86);
+  font-size: 12px;
+}
+.audit-table th:nth-child(1) { width: 120px; }
+.audit-table th:nth-child(2) { width: 120px; }
+.audit-table th:nth-child(3) { width: 125px; }
+.audit-table small { display: block; color: var(--muted, #626d86); font-size: 12px; margin-top: 3px; }
+.audit-table .aud-when { font-variant-numeric: tabular-nums; }
+.audit-table .aud-operation .badge { display: inline-block; padding: 2px 8px; }
+.audit-table .aud-summary { line-height: 1.5; }
+.audit-table .aud-record span { font-variant-numeric: tabular-nums; }
+.audit-footer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.audit-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+#view-audit .audit-pages button {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 12px;
+}
+#view-audit .audit-pages button[aria-current] { background: var(--brand); color: white; border-color: var(--brand); }
+#view-audit .audit-pages button:disabled { opacity: .42; cursor: default; }
+.audit-empty { padding: 26px 14px; text-align: center; color: var(--muted, #626d86); border-top: 1px solid var(--line); }
+@container audit (max-width: 800px) {
+  .audit-filter { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container audit (max-width: 630px) {
+  .audit-table, .audit-table tbody { display: block; }
+  .audit-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .audit-table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 10px;
+    border-top: 1px solid var(--line);
+    padding: 11px 14px;
+  }
+  .audit-table td { padding: 0; border: 0; }
+  .audit-table .aud-operation { text-align: right; }
+  .audit-table .aud-summary { grid-column: 1 / -1; }
+}
+@container audit (max-width: 465px) {
+  .audit-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .audit-filter label:nth-child(3) { grid-column: 1 / -1; }
+  .audit-filter-actions { grid-column: 1 / -1; }
+}

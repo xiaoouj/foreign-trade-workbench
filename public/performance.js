@@ -21,9 +21,9 @@ function splitPeriodTarget(total,months){
 function analyticsValidDate(s){if(!/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(s||''))return false;const d=new Date(s+'T00:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s;}
 function orderMonth(o){const d=orderDateValue(o);return analyticsValidDate(d)?d.slice(0,7):'';}
 function inqMonth(q){const d=q.wonAt||q.receivedAt||q.createdAt;if(!d)return '';const date=typeof d==='number'?new Date(d):null;return date&&!isNaN(date)?`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`:String(d).slice(0,7);}
-function dealValue(o){const n=Number(o.amount);if(!Number.isFinite(n)||n<=0)return null;return o.currency==='CNY'?n:toCNY(n,o.currency);}
+function dealValue(o){const n=Number(o.amount);if(!Number.isFinite(n)||n<=0)return null;return orderCny(o);}
 function combinedDeals(){
- if(perfCompanySummaryOnly())return Object.entries(salesConfig.actual?.monthly||{}).flatMap(([month,row])=>Object.entries(row.amounts).map(([currency,amount])=>({month,cny:currency==='CNY'?amount:toCNY(amount,currency),kind:'summary'})));
+ if(perfCompanySummaryOnly())return Object.entries(salesConfig.actual?.monthly||{}).map(([month,row])=>({month,cny:row.cny,kind:'summary'}));
  return perfRows().filter(FTWOrderWorkflow.isDeal).map(o=>({...o,month:orderMonth(o),client:o.clientName||'未填客户',cny:dealValue(o),kind:'order'}));}
 function periodTarget(){return periodMonths(perfPeriod).reduce((n,m)=>n+(Number(salesConfig.yearMonthly?.[m])||0),0);}
 function periodActualParts(months){const set=new Set(months);return {orders:combinedDeals().filter(o=>set.has(o.month)&&o.cny!=null).reduce((n,o)=>n+o.cny,0)};}
@@ -68,7 +68,7 @@ function renderPerformance(){
  $('#pfTargetTick').textContent=target?perfAxisMoney(target):'目标';
  $('#pfRing').setAttribute('aria-label',target?'完成 '+rate.toFixed(1)+'%，时间进度 '+Math.round(elapsed*100)+'%':'尚未设置目标');
  const budget=salesConfig.budget?.[String(year)]||{company:0,allocated:0,remaining:0},allocation=budget.company?budget.allocated/budget.company*100:0;
- const invalid=list.filter(o=>o.cny==null).length,undated=deals.filter(o=>!o.month).length;
+ const invalid=perfCompanySummaryOnly()?months.reduce((sum,m)=>{const row=salesConfig.actual?.monthly?.[m];return sum+(row?.invalidCount||0)+(row?.fxPendingCount||0);},0):list.filter(o=>o.cny==null).length,undated=perfCompanySummaryOnly()?(salesConfig.actual?.undatedCount||0):deals.filter(o=>!o.month).length;
  $('#pfRulerFoot').innerHTML=`<span>${year} 年公司目标 <b>${fmtMoney(budget.company)}</b></span><span class="alloc">已分配到个人 <b>${fmtMoney(budget.allocated)}</b><i style="--w:${Math.min(100,allocation)}%" aria-hidden="true"></i><span class="num">${Math.round(allocation)}%</span></span><span>未分配 <b>${fmtMoney(Math.max(0,budget.remaining))}</b></span><span>统计区间 <b>${months[0]} 至 ${months.at(-1)}</b> · ${perfCompanySummaryOnly()?months.reduce((sum,m)=>sum+(salesConfig.actual?.monthly?.[m]?.count||0),0):list.length} 笔订单</span>${invalid||undated?`<span>待核对：${invalid} 笔金额或汇率异常，${undated} 笔日期异常未纳入周期。</span>`:''}${budget.remaining<0?'<span>历史个人目标已超额，请各成员调整。</span>':''}`;
  $('#performance-mh').textContent=year+' 年每月实绩';
  renderPerfTrendCharts();renderPerfTeam(deals);renderPerfStatus(months);
@@ -133,5 +133,6 @@ $('#perfLarge').oninput=renderPerformance;
 $$('#view-performance [data-period]').forEach(b=>b.onclick=()=>{$$('#view-performance [data-period]').forEach(x=>x.classList.toggle('active',x===b));perfPeriod=b.dataset.period;renderPerformance();});
 window.loadSales=()=>{refreshPerfOwners();return loadPerfSales();};
 window.addEventListener('ftw:dataReady',()=>{refreshPerfOwners();if(perfCompany())loadPerfSales();else renderPerformance();});
-['ftw:inquiriesChanged','ftw:ratesReady'].forEach(e=>window.addEventListener(e,()=>{refreshPerfOwners();renderPerformance();}));
+['ftw:inquiriesChanged'].forEach(e=>window.addEventListener(e,()=>{refreshPerfOwners();renderPerformance();}));
+window.addEventListener('ftw:orderExchangeReady',()=>{if(perfCompanySummaryOnly())loadPerfSales();else renderPerformance();});
 window.onViewActivated=((orig)=>function(view){orig?.(view);if(view==='performance'){refreshPerfOwners();renderPerformance();}})(window.onViewActivated);

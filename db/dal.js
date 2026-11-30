@@ -35,8 +35,8 @@ const ARRAYS = {
     int: ['createdAt', 'updatedAt'], bool: ['isPrimary'],
   },
   orders: {
-    fields: ['id', 'orderNo', 'clientName', 'country', 'amount', 'currency', 'status', 'orderDate', 'deliveryDate', 'paymentTerms', 'notes', 'owner', 'ownerName', 'clientId', 'source', 'quoteId', 'createdAt', 'updatedAt', 'items', 'productionProgress', 'depositPercent', 'paidPercent', 'inquiryId'],
-    int: ['createdAt', 'updatedAt'], json: ['items'], dec: ['amount','productionProgress','depositPercent','paidPercent'], date: ['orderDate', 'deliveryDate'],
+    fields: ['id', 'orderNo', 'clientName', 'country', 'amount', 'currency', 'status', 'orderDate', 'deliveryDate', 'paymentTerms', 'notes', 'owner', 'ownerName', 'clientId', 'source', 'quoteId', 'createdAt', 'updatedAt', 'items', 'productionProgress', 'depositPercent', 'paidPercent', 'inquiryId', 'orderCategory', 'orderFx'],
+    int: ['createdAt', 'updatedAt'], json: ['items','orderFx'], dec: ['amount','productionProgress','depositPercent','paidPercent'], date: ['orderDate', 'deliveryDate'],
   },
   inquiries: {
     fields: ['id', 'clientName', 'country', 'contactName', 'contactEmail', 'source', 'receivedAt', 'product', 'model', 'status', 'expectedAmount', 'currency', 'sampleSent', 'owner', 'lastFollowAt', 'nextFollowAt', 'notes', 'createdAt', 'updatedAt', 'ownerName', 'contactPhone', 'wonAt', 'clientId', 'chatLog', 'attachments','stageLog','lastStageReason','originQuoteId','followLog'],
@@ -55,7 +55,7 @@ const ARRAYS = {
     int: ['createdAt', 'updatedAt'], text: ['desc'],
   },
   quotations: {
-    fields: ['id', 'createdAt', 'updatedAt', 'version', 'status', 'quoteNo', 'clientName', 'projectName', 'contactName', 'currency', 'validUntil', 'deliveryDays', 'paymentTerms', 'owner', 'notes', 'inquiryId', 'orderId', 'clientId', 'ownerName', 'items', 'totalAmount', 'depositPercent', 'tradeTerms', 'revisionHistory'],
+    fields: ['id', 'createdAt', 'updatedAt', 'version', 'status', 'quoteNo', 'clientName', 'projectName', 'contactName', 'currency', 'validUntil', 'deliveryDays', 'paymentTerms', 'owner', 'notes', 'inquiryId', 'orderId', 'clientId', 'ownerName', 'items', 'totalAmount', 'depositPercent', 'tradeTerms', 'revisionHistory', 'orderCategory'],
     int: ['createdAt', 'updatedAt', 'version', 'deliveryDays'], dec: ['totalAmount','depositPercent'], date: ['validUntil'], json: ['items','revisionHistory'], text: ['notes'],
   },
   // 通用集合（当前为空，行结构待定）：id + data(JSON)
@@ -248,7 +248,7 @@ export async function initDAL() {
       if (!itemColumns.length) await pool.query('ALTER TABLE `orders` ADD COLUMN `items` JSON NULL');
     } catch (error) { error.orderItemsMigration = true; throw error; }
     try {
-      for (const [table,columns] of Object.entries({orders:{inquiryId:'TEXT',productionProgress:'DECIMAL(5,2)',depositPercent:'DECIMAL(5,2)',paidPercent:'DECIMAL(5,2)'},quotations:{depositPercent:'DECIMAL(5,2)',tradeTerms:'TEXT',revisionHistory:'JSON'},inquiries:{stageLog:'JSON',lastStageReason:'TEXT',originQuoteId:'TEXT',followLog:'JSON'}})) {
+      for (const [table,columns] of Object.entries({orders:{inquiryId:'TEXT',orderCategory:'TEXT',orderFx:'JSON',productionProgress:'DECIMAL(5,2)',depositPercent:'DECIMAL(5,2)',paidPercent:'DECIMAL(5,2)'},quotations:{orderCategory:'TEXT',depositPercent:'DECIMAL(5,2)',tradeTerms:'TEXT',revisionHistory:'JSON'},inquiries:{stageLog:'JSON',lastStageReason:'TEXT',originQuoteId:'TEXT',followLog:'JSON'}})) {
         const [existing]=await pool.query('SHOW COLUMNS FROM `'+table+'`');
         const names=new Set(existing.map(c=>c.Field));
         for(const [column,type] of Object.entries(columns)) if(!names.has(column)) await pool.query('ALTER TABLE `'+table+'` ADD COLUMN `'+column+'` '+type+' NULL');
@@ -536,6 +536,21 @@ export async function patchOrders(ids, patch, canAccess) {
   finally { conn.release(); }
 }
 
+// Background settlement updates only the derived snapshot.
+export async function saveOrderExchange(changes) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    for (const {id,orderFx} of changes) {
+      await conn.query('UPDATE orders SET orderFx=? WHERE id=? AND orderFx IS NULL',[JSON.stringify(orderFx),id]);
+    }
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally { conn.release(); }
+}
+
 // All changed client associations and the survivor commit together.
 export async function applyClientMerge(changes, removedIds){
  const conn=await pool.getConnection();
@@ -571,4 +586,25 @@ export async function commitQuoteInquiry(collections,connection,removeMissing=fa
 export async function commitQuoteVersionMerge(collections,connection){return commitQuoteInquiry(collections,connection,true);}
 
 // Conversion updates the order, quotation and opportunity together, without removing records.
-export async function commitQuoteOrder(collections,connection){return commitQuoteInquiry(collections,connection,false,['orders','quotations','inquiries']);}
+export async function commitQuoteOrder(collections,connection){return commitQuoteInquiry(collections,connection,false,['orders','quotations','inquiries','products']);}
+
+// Keep the counterpart document and remove only its obsolete conversion link.
+export async function deleteSalesDocument(kind, id) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    if (kind === 'orders') {
+      await conn.query("UPDATE quotations SET orderId=NULL, status=CASE WHEN status='已转订单' THEN '客户确认' ELSE status END WHERE orderId=?", [id]);
+      await conn.query('DELETE FROM orders WHERE id=?', [id]);
+    } else if (kind === 'quotations') {
+      await conn.query('UPDATE orders SET quoteId=NULL WHERE quoteId=?', [id]);
+      await conn.query('DELETE FROM quotations WHERE id=?', [id]);
+    } else throw Error('无效单据类型');
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+}

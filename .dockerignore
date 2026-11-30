@@ -19,3 +19,5 @@ import-source
 
 import-source
 !public/category-images/*.png
+
+!public/category-images/*.jpg

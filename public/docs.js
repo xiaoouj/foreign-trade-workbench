@@ -1,4 +1,4 @@
-// ====== 单证生成模块（按公司原文件排版，对齐 PI-ST06250056 真实格式）======
+// ====== 单证生成模块（按公司原文件排版，对齐 PI-ST96250056 真实格式）======
 // 复用 app.js 全局：rateData, rateOf, clients, CURRENCIES, COUNTRIES, esc, toast, todayStr, loadRates, LS
 const DOC_TITLE = {
   quotation: { en: 'QUOTATION', cn: '报价单' },

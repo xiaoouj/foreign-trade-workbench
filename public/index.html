@@ -12,13 +12,16 @@
   <link rel="stylesheet" href="update-notice.css?v=20260921a" />
   <link rel="stylesheet" href="analytics.css?v=20261112perf1" />
   <link rel="stylesheet" href="crm-ui.css?v=20261015stagesvg1" />
-  <link rel="stylesheet" href="catalog.css?v=20261010categoryimages1">
+  <link rel="stylesheet" href="audit.css?v=20261130audit1" />
+  <link rel="stylesheet" href="catalog.css?v=20261130deletegroups1">
   <link rel="stylesheet" href="inquiry-intake.css?v=20261013mcp1">
   <link rel="stylesheet" href="home.css?v=20261015home1" />
   <link rel="stylesheet" href="client-workspace.css?v=20261015clients1" />
   <link rel="stylesheet" href="redesign.css?v=20261116flow1" />
 <link rel="stylesheet" href="/dashboard.css?v=20261116dash2">
-<link rel="stylesheet" href="/analytics-redesign.css?v=20261116dash2">
+<link rel="stylesheet" href="/analytics-redesign.css?v=20261128cv2">
+<link rel="stylesheet" href="/prodstats.css?v=20261130quotefunnel1">
+<link rel="stylesheet" href="/pager-fix.css?v=20261128pg1">
 <link rel="stylesheet" href="/design-shell.css?v=20261116dash2">
 <link rel="stylesheet" href="/crm-prototypes.css?v=20261117crm1">
 <link rel="stylesheet" href="sales-workspace.css?v=20261117align1">
@@ -68,6 +71,7 @@
   <path d="M3 9h18" />
   <path d="M5 21 L12.5 21" />
   <path d="M8 2v3" /></symbol>
+      <symbol id="ico-prodstats" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-lucide="chart-pie"><path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/></symbol>
       <symbol id="ico-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-lucide="chart-column-increasing"><path d="M13 17V9" />
   <path d="M18 17V5" />
   <path d="M3 3v16a2 2 0 0 0 2 2h16" />
@@ -171,7 +175,13 @@
         <div class="nav-group-title"><span>数据分析</span><span class="ng-arrow">▾</span></div>
         <div class="nav-group-items">
           <button class="nav-item" data-view="inqstats"><svg class="nav-ico"><use href="#ico-chart"/></svg>询盘分析</button>
+          <button class="nav-item" data-view="prodstats"><svg class="nav-ico"><use href="#ico-prodstats"/></svg>产品与订单分析</button>
           <button class="nav-item" data-view="performance"><svg class="nav-ico"><use href="#ico-performance"/></svg>业绩进度</button>
+        </div>
+      </div>
+      <div class="nav-group" data-group="finance">
+        <div class="nav-group-title"><span>财务管理</span><span class="ng-arrow">▾</span></div>
+        <div class="nav-group-items">
           <button class="nav-item" data-view="finance"><svg class="nav-ico"><use href="#ico-finance"/></svg>财务</button>
           <button class="nav-item" data-view="reports"><svg class="nav-ico"><use href="#ico-reports"/></svg>报表导出</button>
         </div>
@@ -398,6 +408,145 @@
     </section>
 
     <!-- ============ 询盘分析（管理员） ============ -->
+    <section id="view-prodstats" class="view">
+  <div class="head">
+    <div><h2 id="psHeading">产品分析</h2><p id="psRangeText" class="ps-rangetext"></p></div>
+    <div class="r"><div class="seg" role="group" aria-label="统计范围">
+      <button type="button" data-range="90" aria-pressed="false">近 90 天</button>
+      <button type="button" data-range="180" aria-pressed="false">近 180 天</button>
+      <button type="button" data-range="year" aria-pressed="true">本年</button>
+      <button type="button" data-range="all" aria-pressed="false">全部</button>
+      <button type="button" data-range="custom" aria-pressed="false">自定义</button>
+    </div></div>
+  </div>
+  <div class="ps-toolbar">
+    <nav class="ps-view-switch" aria-label="分析视图">
+      <a href="#/prodstats" id="psProductsLink" aria-current="page">产品分析</a>
+      <a href="#/orderstats" id="psOrdersLink">订单分析</a>
+    </nav>
+    <button class="btn" type="button" id="psCustomize">自定义卡片</button>
+  </div>
+  <form class="ps-custom" id="psCustom" novalidate hidden>
+    <label>开始 <input type="date" id="psFrom" aria-describedby="psDateError"></label>
+    <label>结束 <input type="date" id="psTo" aria-describedby="psDateError"></label>
+    <button class="btn ps-apply" id="psApply" type="submit">应用</button>
+    <p class="ps-date-error" id="psDateError" role="alert" hidden></p>
+  </form>
+  <section class="ps-card ps-status" id="psStatus" hidden>
+    <p id="psStatusText" role="status"></p>
+    <button class="btn" id="psRetry" type="button" hidden>重新加载</button>
+  </section>
+  <div id="psResults" hidden>
+  <p id="psQuality" class="ps-quality" role="status" hidden></p>
+  <p id="psCatalogNotice" class="ps-catalog-notice" hidden><span id="psCatalogText" role="status"></span> <button type="button" class="link" id="psRetryCatalog" hidden>重新同步</button></p>
+  <div id="psProductPanel">
+    <div class="ps-product-scope" id="psProductScope" hidden><span>产品大类 <b id="psProductScopeName" tabindex="-1"></b></span><button type="button" class="btn btn-ghost" data-product-clear>清除筛选</button></div>
+    <div class="ps-dashboard" id="psKpis" aria-label="产品分析卡片">
+      <article class="ps-kpi" id="psProductAmount" data-card="revenue" data-card-label="产品成交额"></article>
+      <article class="ps-kpi" id="psProductOrders" data-card="volume" data-card-label="涉及成交订单"></article>
+      <article class="ps-kpi" id="psProductTypes" data-card="types" data-card-label="领先大类"></article>
+      <article class="ps-kpi" id="psProductCoverage" data-card="coverage" data-card-label="下滑最多"></article>
+      <section class="ps-card ps-wide" data-card="shares" data-card-label="产品大类占比">
+        <header><h3 id="psProductShareTitle" tabindex="-1">产品大类占比</h3><div class="ps-chart-controls"><button type="button" class="btn btn-ghost" id="psProductShareBack" data-product-clear hidden>返回大类</button><label class="ps-chart-control">显示方式 <select id="psProductShareStyle" data-no-combo><option value="donut">环形图</option><option value="bars">条形图</option><option value="radar">雷达图</option></select></label></div></header>
+        <p class="ps-insight" id="psProductShareInsight" hidden></p>
+        <div id="psProductRadar" hidden></div><ul class="ps-groups" id="psGroups"></ul>
+      </section>
+      <section class="ps-card ps-wide" data-card="monthly" data-card-label="产品月度成交额">
+        <header><h3>月度成交额</h3><span id="psProductMonthlyBasis">按产品大类堆叠 · 折合 CNY</span></header><p class="ps-insight" id="psMonthlyInsight" hidden></p><div id="psStacked"></div>
+      </section>
+      <section class="ps-card ps-wide" data-card="ranking" data-card-label="产品大类排行">
+        <header><h3 id="psProductRankTitle" tabindex="-1">产品大类排行</h3><span id="psProductRankHint">点击查看细分类占比</span></header><p class="ps-insight" id="psRankInsight" hidden></p><ul class="ps-cats" id="psCats"></ul><button class="link" id="psMore" type="button" hidden></button>
+      </section>
+      <section class="ps-card ps-wide" id="psPendingCard" data-card="pending" data-card-label="待归类产品明细">
+        <header><h3>待归类产品明细</h3></header><p class="ps-repeat-note">关联产品档案后，分析会读取产品库分类。没有产品明细的订单可先补录。</p><ul class="ps-plain" id="psPending"></ul>
+      </section>
+    </div>
+    <section class="ps-card" id="psDetail" hidden><header><h3 id="psDetailTitle" tabindex="-1">单品明细</h3><div class="ps-chart-controls"><button type="button" class="btn btn-ghost" id="psPendingJump" hidden>处理待归类</button></div></header><div id="psItems"></div></section>
+  </div>
+  <div class="ps-dashboard" id="psOrderCards" aria-label="订单分析卡片" hidden>
+    <article class="ps-kpi" id="psOrderVolume" data-card="volume" data-card-label="成交订单"></article>
+    <article class="ps-kpi" id="psOrderRevenue" data-card="revenue" data-card-label="订单成交总额"></article>
+    <article class="ps-kpi" id="psOrderTypes" data-card="types" data-card-label="领先类别"></article>
+    <article class="ps-kpi" id="psOrderCoverage" data-card="coverage" data-card-label="复购率"></article>
+    <section class="ps-card ps-wide" data-card="shares" data-card-label="订单类型占比">
+      <header><h3>订单类型占比</h3><div class="ps-chart-controls">
+        <label class="ps-chart-control">占比口径 <select id="psOrderShareBasis" data-no-combo><option value="count">订单数</option><option value="amount">成交金额</option></select></label>
+        <label class="ps-chart-control">显示方式 <select id="psOrderShareStyle" data-no-combo><option value="donut">环形图</option><option value="bars">条形图</option><option value="radar">雷达图</option></select></label>
+      </div></header>
+      <p class="ps-insight" id="psOrderShareInsight" hidden></p>
+      <div id="psOrderRadar"></div><ul class="ps-groups" id="psOrderGroups"></ul>
+      <p class="ps-repeat-note" id="psOrderShareNote"></p>
+    </section>
+    <section class="ps-card ps-wide" data-card="trend" data-card-label="月度成交订单数">
+      <header><h3>月度成交订单数</h3><label class="ps-chart-control">显示方式 <select id="psOrderTrendStyle" data-no-combo><option value="line">折线图</option><option value="bars">柱状图</option></select></label></header><p class="ps-insight" id="psTrendInsight" hidden></p><div id="psArea"></div>
+    </section>
+    <section class="ps-card ps-full" data-card="details" data-card-label="订单类别与新老客户">
+      <header><h3>订单类别与新老客户</h3></header>
+      <p class="ps-repeat-note">以订单管理保存的分类为准。订单未填写时沿用来源报价的分类，两边都未填写时显示为「待归类」。</p>
+      <div class="ps-customer-mix" id="psCustomerMix"></div>
+      <ul class="ps-order-summary" id="psOrderSummary"></ul>
+      <details id="psOrderRecords">
+        <summary>查看成交订单</summary>
+        <label class="ps-chart-control">订单类别 <select id="psOrderFilter" data-no-combo><option value="">全部类别</option></select></label>
+        <div class="ps-repeat-table" role="region" aria-label="成交订单明细" tabindex="0">
+          <table><thead><tr><th scope="col">订单号</th><th scope="col">客户</th><th scope="col">下单日期</th><th scope="col">订单类别</th><th scope="col">归类依据</th><th scope="col">订单金额</th><th scope="col">操作</th></tr></thead><tbody id="psOrderRows"></tbody></table>
+        </div>
+      </details>
+    </section>
+  <section class="ps-card ps-full" id="psRepeat" aria-labelledby="psRepeatTitle" data-card="repeat" data-card-label="复购订单分析">
+    <header><h3 id="psRepeatTitle">复购订单分析</h3></header>
+    <dl class="ps-repeat-metrics" id="psRepeatMetrics"></dl>
+    <section class="ps-repeat-quotes" aria-labelledby="psRepeatQuotesTitle">
+      <h4 id="psRepeatQuotesTitle">报价转化</h4>
+      <p class="ps-repeat-note" id="psRepeatQuoteCoverage"></p>
+      <dl class="ps-repeat-metrics ps-quote-metrics" id="psRepeatQuoteMetrics"></dl>
+      <p class="ps-repeat-note">按报价创建日期筛选，同报价单号计一次。以当前可对应的非取消订单确认报价转化，订单可以在报价区间之后建立。调整次数为版本号减 1，首单后转化统计客户首次成交日之后创建的报价。</p>
+    </section>
+    <div class="ps-rc" id="psRepeatCust">
+      <div class="ps-rc-head"><h4>客户复购明细</h4><span class="ps-rc-count" id="psRepeatCustCount"></span>
+        <div class="seg sm" id="psRepeatCustSeg" role="group" aria-label="客户范围"><button type="button" aria-pressed="true" data-mode="repeat">仅复购客户</button><button type="button" aria-pressed="false" data-mode="all">全部活跃客户</button></div></div>
+      <div class="ps-repeat-table ps-rc-table" role="region" aria-label="客户复购明细" tabindex="0">
+        <table><thead><tr><th scope="col">客户</th><th scope="col">区间订单</th><th scope="col">其中复购</th><th scope="col">报价单数</th><th scope="col">转化率</th><th scope="col">首单后转化</th><th scope="col">成交订单平均调整次数</th><th scope="col">平均复购间隔</th><th scope="col">最近下单</th><th scope="col">区间金额</th></tr></thead>
+        <tbody id="psRepeatCustRows"></tbody></table>
+      </div>
+    </div>
+    <p class="ps-repeat-note">同一客户的第 2 笔及以后成交订单计为复购。筛选只限制复购发生的日期，首单可早于所选区间。复购客户率为区间内有复购的客户占活跃客户的比例。统计基于当前账号可见的订单。</p>
+    <p class="ps-repeat-note" id="psRepeatNotes" hidden></p>
+    <details id="psRepeatDetails" hidden>
+      <summary>查看复购订单</summary>
+      <div class="ps-repeat-table" role="region" aria-label="复购订单明细" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">成交订单号</th><th scope="col">客户</th><th scope="col">下单日期</th><th scope="col">首单日期</th><th scope="col">订单金额</th></tr></thead>
+          <tbody id="psRepeatRows"></tbody>
+        </table>
+      </div>
+    </details>
+    <p class="ps-repeat-note" id="psRepeatEmpty" hidden>所选区间暂无可识别的复购订单。</p>
+    <section class="ps-repeat-quotes" aria-labelledby="psRepeatAdjustmentsTitle">
+      <div class="ps-rc-head"><h4 id="psRepeatAdjustmentsTitle">报价调整超过 1 次的订单</h4><span class="ps-rc-count" id="psRepeatAdjustmentsCount"></span></div>
+      <div class="ps-repeat-table" role="region" aria-label="报价调整超过 1 次的订单" tabindex="0">
+        <table><thead><tr><th scope="col">订单号</th><th scope="col">客户</th><th scope="col">报价单号</th>
+        <th scope="col">版本号</th><th scope="col">调整次数</th><th scope="col">订单金额</th></tr></thead>
+        <tbody id="psRepeatAdjustmentRows"></tbody></table>
+      </div>
+    </section>
+  </section>
+  </div>
+  </div>
+  <dialog id="psCardDialog" class="ps-card-dialog" aria-labelledby="psCardDialogTitle">
+    <form id="psCardForm">
+      <h3 id="psCardDialogTitle">自定义卡片</h3>
+      <p>勾选要显示的卡片，可用上下移调整顺序。</p>
+      <ul id="psCardList"></ul>
+      <p id="psCardError" role="alert" hidden>请至少显示一张卡片。</p>
+      <div class="ps-dialog-actions">
+        <button type="button" class="btn" id="psCardDefault">恢复默认</button>
+        <button type="button" class="btn" id="psCardCancel">取消</button>
+        <button type="submit" class="btn ps-apply">保存</button>
+      </div>
+    </form>
+  </dialog>
+</section>
     <section id="view-inqstats" class="view">
   <div class="head">
     <div><h2>询盘分析</h2><p>按收到询盘日期统计可见询盘 · 所有图表随筛选同步，点击图中任意一项即可筛选</p></div>
@@ -441,8 +590,8 @@
       <div class="mchart" id="isbTrend"></div>
     </section>
     <section class="card" aria-labelledby="inqstats-sh">
-      <div class="card-h"><div><h2 id="inqstats-sh">阶段分布</h2><div class="sub">数量 · 占比 · 预计金额（折合 CNY）</div></div></div>
-      <ul class="stl" id="isbFunnel"></ul>
+      <div class="card-h"><div><h2 id="inqstats-sh">阶段转化</h2><div class="sub">每瓣 = 一个阶段 · 颜色越深数量越多 · 点击筛选</div></div></div>
+      <div class="cv" id="isbFunnel"></div>
     </section>
   </div>
 
@@ -454,6 +603,7 @@
     </section>
     <section class="card" aria-labelledby="inqstats-ownh">
       <div class="card-h"><div><h2 id="inqstats-ownh">业务员跟进</h2><div class="sub">负责询盘 · 推进中 · 成交 · 逾期</div></div></div>
+      <div class="or" id="isbOwnerRadar" hidden></div>
       <div class="tbl-wrap"><table class="tbl" id="isbOwnerTable"></table></div>
     </section>
   </div>
@@ -476,7 +626,7 @@
     <section id="view-quotations" class="view">
 <div class="crm-prototype sales-prototype" id="live-sales-quotes">
 
-<div class="head"><div><div class="eyebrow">Quotations</div><h2>报价管理</h2><p id="qsw-headSub"></p></div><div class="r"><button class="btn" id="qsw-exportBtn"></button><div class="menu-w"><button class="btn" id="qsw-moreBtn" aria-expanded="false" aria-controls="qsw-moreMenu"></button><div class="menu" id="qsw-moreMenu" role="menu"><button role="menuitem" data-action="columns">列设置</button><button role="menuitem" data-action="export">导出当前筛选 <small>CSV</small></button><button role="menuitem" data-action="ai">AI 识别报价单</button></div></div><button class="btn btn-pri" id="qsw-addBtn"></button></div></div>
+<div class="head"><div><div class="eyebrow">Quotations</div><h2>报价管理</h2><p id="qsw-headSub"></p></div><div class="r"><button class="btn" id="qsw-exportBtn"></button><div class="menu-w"><button class="btn" id="qsw-moreBtn" aria-expanded="false" aria-controls="qsw-moreMenu"></button><div class="menu" id="qsw-moreMenu" role="menu"><button role="menuitem" data-action="columns">列设置</button><button role="menuitem" data-action="export">导出当前筛选 <small>CSV</small></button><button role="menuitem" data-action="ai">AI 识别报价单</button><button role="menuitem" data-action="batch-edit">批量编辑</button></div></div><button class="btn btn-pri" id="qsw-addBtn"></button></div></div>
 <section class="card kpis sales-kpis" id="qsw-kpis" aria-label="概况，点击可筛选"></section><section class="funnel" id="qsw-funnel" aria-label="按业务阶段筛选"></section><div class="attention-row" id="qsw-attention"></div>
 <div class="fbar" id="qsw-fbar"><label class="q" id="qsw-qWrap"><span class="sr">搜索</span><svg class="i"><use href="#crmi-search"/></svg><input id="qsw-q" placeholder="单号、客户、项目…" autocomplete="off"><button class="clr" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="qsw-fOwner">负责人</label><select data-no-combo id="qsw-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="qsw-fCur">币种</label><select data-no-combo id="qsw-fCur"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="fmore" id="qsw-fmore"><button class="btn" id="qsw-fmoreBtn" aria-expanded="false" aria-controls="qsw-fpanel">更多筛选</button></div><button class="btn btn-ghost reset" id="qsw-reset">重置</button><span class="count" id="qsw-count"></span></div>
 <section class="card lst slst"><div class="card-h"><h2 id="qsw-lstTitle">报价管理列表</h2><span class="sub" id="qsw-lstSub"></span><div class="r"><div class="sel"><label class="sr" for="qsw-sortSel">排序</label><select data-no-combo id="qsw-sortSel"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="seg sm" id="qsw-viewSeg" aria-label="显示方式"><button data-view="table" aria-pressed="true" aria-label="表格"></button><button data-view="card" aria-pressed="false" aria-label="卡片"></button></div></div></div><div id="qsw-body"></div><div class="pager" id="qsw-pager"></div></section>
@@ -1275,37 +1425,41 @@
     <div class="cDrawer-body" id="clientDrawerBody"></div>
   </aside>
 
-  <script src="home.js?v=20261117crm1"></script>
-  <script src="crm-prototype-common.js?v=20261117crm1"></script>
-  <script src="client-workspace.js?v=20261117crm1"></script>
+  <script src="home.js?v=20261128dates1"></script>
+  <script src="crm-prototype-common.js?v=20261130orderfx1"></script>
+  <script src="client-workspace.js?v=20261130clientorders1"></script>
   <script src="client-dedup.js?v=20261016dedup1"></script>
   <script src="order-workflow.js?v=20261119receipt1"></script>
-  <script src="sales-workspace.js?v=20261119receipt1"></script>
-  <script src="app.js?v=20261120nav1"></script>
+  <script src="sales-workspace.js?v=20261130orderfx1"></script>
+  <script src="order-analysis.js?v=20261130quotefunnel1"></script>
+  <script src="app.js?v=20261130audit1"></script>
   <script src="sales-detail.js?v=20261107flow1"></script>
   <script src="docs.js?v=20260929sales1"></script>
   <script src="inquiry-links.js?v=20261117crm1"></script>
-  <script src="quotations.js?v=20261117sales1"></script>
+  <script src="quotations.js?v=20261128orderno1"></script>
   <script src="inquiry.js?v=20261117crm1"></script>
   <script src="inquiry-intake.js?v=20261013mcp1"></script>
-  <script src="inquiry-workspace.js?v=20261117crm1"></script>
+  <script src="inquiry-workspace.js?v=20261128pg1"></script>
   <script src="emails.js?v=20260914sort"></script>
-  <script src="products.js?v=20261010categoryimages1"></script>
-  <script src="catalog-drawer.js?v=20261009layout1"></script>
+  <script src="product-taxonomy.js?v=20261130deletegroups1"></script>
+  <script src="order-products.js?v=20261130newold2"></script>
+  <script src="products.js?v=20261130deletegroups1"></script>
+  <script src="catalog-drawer.js?v=20261130catalogcny1"></script>
 <script src="quote-history.js?v=20261008b"></script>
-  <script src="ops.js?v=20261107flow1"></script>
+  <script src="ops.js?v=20261130orderfx1"></script>
   <script src="comms.js?v=20261117crm1"></script>
   <script src="mail.js?v=20260929refine1"></script>
   <script src="performance-viz.js?v=20261116dash2"></script>
-  <script src="performance.js?v=20261116dash2"></script>
-  <script src="ai.js?v=20261107flow1"></script>
+  <script src="performance.js?v=20261130orderfx1"></script>
+  <script src="ai.js?v=20261130productaifill1"></script>
   <script src="calc.js?v=20260923b"></script>
   <script src="settings.js?v=20261116flow1"></script>
-  <script src="audit.js?v=20260810a"></script>
+  <script src="audit.js?v=20261130audit1"></script>
   <script src="tasks.js?v=20261120nav1"></script>
   <script src="contacts.js?v=20260810g"></script>
   <script src="reports.js?v=20260810g"></script>
-  <script src="inqstats.js?v=20261116dash2"></script>
+  <script src="inqstats.js?v=20261128cv2"></script>
+  <script src="prodstats.js?v=20261130deletegroups1"></script>
   <script src="chatlog.js?v=20260914sort"></script>
   <script src="wa.js?v=20260914b"></script>
   <script src="reminders.js?v=20260921d"></script>

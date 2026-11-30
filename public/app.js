@@ -6,9 +6,9 @@ function newestRecords(a,b,dateField) {
 
 // 单号排序键：取单号尾部连续数字的后 6 位，按数值比较。
 // 单号结构：ST + 业务员编号(2位) + 年份(2位) + 序号(4位)。
-//   例 ST06260112 = 业务员 06 / 2026 年 / 第 0112 号。
+//   例 ST99260112 = 业务员 06 / 2026 年 / 第 0112 号。
 // 排序只看「年份 + 序号」（即后 6 位），忽略公司前缀与业务员编号。
-// 例：ST06260112 → 260112、ST02260111 → 260111、CA0223010901 → 010901、156 → 156
+// 例：ST99260112 → 260112、ST98260111 → 260111、CA9823010901 → 010901、156 → 156
 // 无尾部数字时返回 null（排序时排最后）。
 function docNoKey(value) {
   const s = String(value == null ? '' : value).trim();
@@ -123,7 +123,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp
 // ---------- 视图切换（hash 路由：地址栏可区分页面，支持刷新/收藏/前进后退） ----------
 let clientFollowFilter = false; // 仪表盘「待跟进客户」卡片跳转后，客户列表仅显示待跟进
 let currentClientId = null;     // 客户 360° 详情页当前客户 ID
-const VALID_VIEWS = ['dashboard', 'clients', 'orders', 'enquiry', 'quotations', 'docs', 'performance', 'emails', 'products', 'shipments', 'suppliers', 'finance', 'comms', 'chatlog', 'mail', 'calc', 'settings', 'audit', 'tasks', 'reports', 'inqstats', 'client-detail', 'order-detail', 'reminders', 'knowledge'];
+const VALID_VIEWS = ['dashboard', 'clients', 'orders', 'enquiry', 'quotations', 'docs', 'performance', 'emails', 'products', 'shipments', 'suppliers', 'finance', 'comms', 'chatlog', 'mail', 'calc', 'settings', 'audit', 'tasks', 'reports', 'inqstats', 'prodstats', 'client-detail', 'order-detail', 'reminders', 'knowledge'];
 
 // 暂停两个独立模块及沟通子页；保留客户档案和 AI 使用的记录、接口与共用逻辑。
 const HIDDEN_STANDALONE_VIEWS = new Set(['emails', 'comms', 'chatlog', 'mail']);
@@ -152,7 +152,7 @@ async function refreshBusinessView(view) {
   const routes = {
     clients: [loadAll, window.refreshInquiries], orders: [loadAll],
     quotations: [loadAll], enquiry: [loadAll, window.refreshInquiries],
-    performance: [loadAll, window.refreshInquiries], inqstats: [loadAll, window.refreshInquiries],
+    performance: [loadAll, window.refreshInquiries], inqstats: [loadAll, window.refreshInquiries], prodstats: [loadAll],
     reports: [loadAll, window.refreshInquiries], suppliers: [window.loadSuppliers],
     shipments: [loadAll, window.loadShipments], finance: [loadAll, window.loadFinance],
     'order-detail': [loadAll, window.loadShipments], 'client-detail': [loadAll, window.refreshInquiries]
@@ -179,6 +179,9 @@ async function refreshBusinessView(view) {
 }
 
 function activateView(view, initial = false) {
+  const analysisMode = view === 'orderstats' ? 'orders' : 'products';
+  if (view === 'orderstats') view = 'prodstats';
+  if (view === 'prodstats') window.setProdStatsMode?.(analysisMode);
   if(view.startsWith('order-detail?')){window.salesSelectedOrder=new URLSearchParams(view.split('?')[1]).get('id');view='order-detail';}
   if (HIDDEN_STANDALONE_VIEWS.has(view.split('?')[0])) {
     history.replaceState(null, '', '#/dashboard');
@@ -207,6 +210,7 @@ function activateView(view, initial = false) {
   if (view === 'order-detail' && typeof renderSalesOrder==='function') renderSalesOrder();
   if (view === 'dashboard') refreshDashboardOnEnter();
   else if (!initial) refreshBusinessView(view);
+  if (view === 'prodstats') window.loadProdStats?.();
   // 客户列表：视图刚显示出来才量得到容器宽度，这里再适配一次列宽
   // （首帧渲染时该 section 还是 display:none，clientWidth=0，适配会失效）
   if (view === 'clients' && typeof clApplyWidths === 'function') {
@@ -260,8 +264,8 @@ const VIEW_TITLES = {
   dashboard: '工作台', clients: '客户资料', enquiry: '询盘 / 商机', orders: '订单', quotations: '报价管理',
   shipments: '出货', docs: '单证生成', products: '产品库', emails: '开发信',
   comms: '沟通', chatlog: '沟通 · 聊天记录', mail: '沟通 · 邮件中心', performance: '业绩进度', finance: '财务',
-  suppliers: '供应商', calc: '计算器', settings: '系统设置', tasks: '任务日历', reports: '报表导出', inqstats: '询盘分析',
-  reminders: '提醒中心', knowledge: '资料/知识库',
+  suppliers: '供应商', calc: '计算器', settings: '系统设置', tasks: '任务日历', reports: '报表导出', inqstats: '询盘分析', prodstats: '产品与订单分析',
+  reminders: '提醒中心', knowledge: '资料/知识库', audit: '操作日志',
   'client-detail': '客户 360° 视图', 'order-detail':'订单详情与交付'
 };
 function updateTopbar(view) {
@@ -442,13 +446,21 @@ function ftwConfigureClocks() {
 }
 
 // ================= 实时汇率 =================
-let rateData = null; // { base, rates(USD-base), source, updated }
+let rateData = null, rateRetryTimer; // { base, rates(USD-base), source, updated }
 const DASH_RATE_SYMBOLS = ['CNY', 'EUR', 'GBP', 'AED'];
 async function loadRates(manual) {
+  clearTimeout(rateRetryTimer);
   try {
-    const r = await api(`/api/rates?base=USD&symbols=USD,CNY,EUR,GBP,AED`);
+    const query = '/api/rates?base=USD&symbols=USD,CNY,EUR,GBP,AED' + (manual ? '&refresh=1' : '');
+    const r = await api(query);
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || '汇率获取失败');
+    if (j.pending || j.refreshing) rateRetryTimer = setTimeout(() => loadRates(false),j.refreshing ? 2500 : 15000);
+    if (j.pending) {
+      const pending = $('#dashboardRateError');
+      if (pending) { pending.textContent='正在后台更新实时汇率。'; pending.hidden=false; }
+      return;
+    }
     rateData = j;
     const errorHost=$('#dashboardRateError');if(errorHost)errorHost.hidden=true;
     window.dispatchEvent(new Event('ftw:ratesReady'));
@@ -525,6 +537,16 @@ function toCNY(amount, cur) {
   return amount * (rCny / rCur);
 }
 
+function orderCny(order, amount = order.amount) {
+  if (amount == null || String(amount).trim() === '' || !Number.isFinite(Number(amount))) return null;
+  const value = Number(amount), currency = String(order.currency || 'USD').trim().toUpperCase();
+  if (value === 0 || currency === 'CNY' || currency === 'RMB') return value;
+  const fx = order.orderFx;
+  if (fx?.currency !== currency || !Number.isFinite(fx.rate) || fx.rate <= 0) return null;
+  if (value === Number(order.amount) && Number.isFinite(fx.amountCny)) return fx.amountCny;
+  return Math.round(value * fx.rate * 100) / 100;
+}
+
 // ================= 数据：客户 / 订单 =================
 let clients = [];
 let orders = [];
@@ -572,7 +594,44 @@ async function _loadAll(actor=currentUser?.id) {
   safe(window.loadQuotations);
   // 通知其他模块（询盘/业绩）数据已就绪
   window.dispatchEvent(new Event('ftw:dataReady'));
+  clearTimeout(orderExchangeRefreshTimer);
+  orderExchangeRefreshTimer = null;
+  orderExchangePolls = 0;
+  scheduleOrderExchangeRefresh();
 }
+
+let orderExchangeRefreshTimer, orderExchangePolls = 0;
+function scheduleOrderExchangeRefresh() {
+  if (orderExchangeRefreshTimer || !currentUser
+      || !orders.some(order => order.orderFx === null && Number(order.amount) > 0 && orderCny(order) == null)) return;
+  orderExchangeRefreshTimer = setTimeout(async () => {
+    orderExchangeRefreshTimer = null;
+    const actor = currentUser?.id, current = orders;
+    if (!actor || window.__crmCoreDataOwner !== actor) return;
+    if (!document.hidden) {
+      try {
+        const response = await api('/api/orders/exchange');
+        if (!response.ok) throw Error('无法读取订单折算进度');
+        const snapshots = new Map((await response.json()).map(row => [row.id,row]));
+        if (actor !== currentUser?.id || window.__crmCoreDataOwner !== actor || current !== orders) return;
+        let changed = false;
+        for (const order of orders) {
+          const saved = snapshots.get(order.id);
+          if (!order.orderFx && saved?.orderFx && saved.updatedAt === order.updatedAt) {
+            order.orderFx = saved.orderFx;
+            changed = true;
+          }
+        }
+        if (changed) window.dispatchEvent(new Event('ftw:orderExchangeReady'));
+      } catch { /* 下次继续读取本地折算进度 */ }
+    }
+    orderExchangePolls++;
+    scheduleOrderExchangeRefresh();
+  },orderExchangePolls < 3 ? 3000 : 45000);
+}
+window.addEventListener('ftw:orderExchangeReady', () => {
+  renderClients(); renderOrders(); renderDashboard();
+});
 
 // ---------- 仪表盘 ----------
 function renderDashboard() {
@@ -711,7 +770,7 @@ function renderDashKpis() {
   // 本月成交：生产中及后续订单全额；询盘不重复计入，与业绩进度同口径。
   let monthRevenue = orders
     .filter((o) => FTWOrderWorkflow.isDeal(o) && orderMonthKey(o) === month)
-    .reduce((s, o) => s + (toCNY(Number(o.amount) || 0, o.currency) || 0), 0);
+    .reduce((s, o) => s + (orderCny(o) || 0), 0);
   const mrEl = $('#statMonthRevenue'); if (mrEl) mrEl.textContent = (typeof fmtMoney === 'function') ? fmtMoney(monthRevenue) : Math.round(monthRevenue).toLocaleString();
 }
 // 数据 / 询盘 / 报价加载完成后，仅刷新 KPI 卡片（不整页重渲染）
@@ -1120,7 +1179,7 @@ async function sendAiChat(text) {
     aiChatDocs = []; aiChatDoc = null; // 文件内容一次性注入，避免下一轮重复携带
 
     // navigate 动作直接执行（低风险，无需确认）
-    const viewNames = { dashboard: '工作台', clients: '客户资料', enquiry: '询盘商机', orders: '订单数据', tasks: '任务日历', quotations: '报价管理', reminders: '提醒中心' };
+    const viewNames = { dashboard: '工作台', clients: '客户资料', enquiry: '询盘商机', orders: '订单数据', tasks: '任务日历', quotations: '报价管理', reminders: '提醒中心', products: '产品库', suppliers: '供应商' };
     for (const nv of actions.filter((a) => a && a.tool === 'navigate')) {
       const v = nv.params && nv.params.view;
       if (v && viewNames[v]) {
@@ -1186,7 +1245,7 @@ function initAiChat(div) {
 function renderRevenueTrend() {
   const host=$('#revenueTrend');if(!host)return;
   const now=new Date(),months=Array.from({length:12},(_,index)=>{const d=new Date(now.getFullYear(),now.getMonth()-11+index,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');});
-  const values=months.map(month=>orders.filter(order=>orderMonthKey(order)===month&&FTWOrderWorkflow.isDeal(order)).reduce((sum,order)=>sum+(toCNY(Number(order.amount)||0,order.currency)||0),0));
+  const values=months.map(month=>orders.filter(order=>orderMonthKey(order)===month&&FTWOrderWorkflow.isDeal(order)).reduce((sum,order)=>sum+(orderCny(order)||0),0));
   const total=values.reduce((sum,value)=>sum+value,0);
   if(!total){host.innerHTML='<div class="dash-empty"><strong>暂无成交订单数据</strong><p>订单进入「生产中」后会计入成交。</p></div>';return;}
   const W=760,H=220,PL=40,PR=4,PT=12,PB=26,IW=W-PL-PR,IH=H-PT-PB,step=IW/12;
@@ -1246,7 +1305,7 @@ function openClientDrawer(clientId) {
     .filter((x) => (x.clientName || '').trim().toLowerCase() === (c.company || '').trim().toLowerCase())
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const dealOrders = myOrders.filter((o) => FTWOrderWorkflow.isDeal(o));
-  const cumCNY = dealOrders.reduce((s, o) => s + (toCNY(Number(o.amount) || 0, o.currency) || 0), 0);
+  const cumCNY = dealOrders.reduce((s, o) => s + (orderCny(o) || 0), 0);
   const grade = gradeOf(c.stage);
   const gradeClass = 'tag-' + String(grade).toLowerCase().replace(/\+/g, 'plus');
   bodyEl.innerHTML = `
@@ -1347,7 +1406,7 @@ function renderClientDetail() {
   const prim = consAll.find((x) => x.isPrimary) || consAll[0];
   const createdAtStr = (c.createdAt || c.updatedAt) ? new Date(c.createdAt || c.updatedAt).toISOString().slice(0, 10) : '-';
   const dealOrders = myOrders.filter((o) => FTWOrderWorkflow.isDeal(o));
-  const cumCNY = dealOrders.reduce((s, o) => s + (toCNY(Number(o.amount) || 0, o.currency) || 0), 0);
+  const cumCNY = dealOrders.reduce((s, o) => s + (orderCny(o) || 0), 0);
   const dealDates = dealOrders.map((o) => o.orderDate || o.deliveryDate || (o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '')).filter(Boolean).sort();
   const lastDeal = dealDates.length ? dealDates[dealDates.length - 1] : '-';
   const gradeClass = 'tag-' + String(gradeOf(c.stage)).toLowerCase().replace(/\+/g, 'plus');
@@ -1431,7 +1490,7 @@ function renderClientDetailAll() {
  const records=clientHistoryRecords(c),years=[...new Set(Object.entries(records).flatMap(([kind,rows])=>rows.map(r=>clientRecordDate(r,kind).slice(0,4)||'unknown')))];
  years.sort((a,b)=>a==='unknown'?1:b==='unknown'?-1:b.localeCompare(a));
  let selected=clientHistoryYears.get(currentClientId);if(!selected||(selected!=='all'&&!years.includes(selected)))selected=years[0]||'all';clientHistoryYears.set(currentClientId,selected);
- const selectedOrders=records.orders.filter(o=>clientYearMatches(o,'orders')),active=selectedOrders.filter(o=>!['已取消','Cancelled'].includes(o.status)),amounts=active.map(o=>toCNY(Number(o.amount)||0,o.currency)),missing=amounts.filter(v=>v==null).length;
+ const selectedOrders=records.orders.filter(o=>clientYearMatches(o,'orders')),active=selectedOrders.filter(o=>!['已取消','Cancelled'].includes(o.status)),amounts=active.map(o=>orderCny(o)),missing=amounts.filter(v=>v==null).length;
  body.innerHTML=`<div class="client-year-toolbar"><div><h3>客户业务档案</h3><p>按业务日期归档，缺失时使用创建日期；左侧累计成交为全部年份。</p></div><label>查看年份<select id="cdYear" data-no-combo><option value="all">全部年份</option>${years.map(y=>`<option value="${y}">${y==='unknown'?'日期未填写':y+' 年'}</option>`).join('')}</select></label></div><div class="client-year-summary"><div><span>订单数</span><strong>${selectedOrders.length}<small> 笔</small></strong></div><div><span>订单金额 · 未取消</span><strong>${fmtMoney(amounts.reduce((n,v)=>n+(v||0),0))}</strong>${missing?`<small>${missing} 笔汇率缺失，未计金额</small>`:''}</div><div><span>报价数</span><strong>${records.quotes.filter(q=>clientYearMatches(q,'quotes')).length}<small> 份</small></strong></div></div>`+['orders','quotes','timeline','comms','contacts'].map(t=>`<section class="detail-section" data-client-section="${t}"><h3 class="detail-sec-title">${CD_TAB_TITLES[t]||t}${t==='contacts'?' · 全部':''}</h3><div class="detail-sec-body">${detailTabHtml(t)}</div></section>`).join('');
  $('#cdYear').value=selected;$('#cdYear').onchange=e=>{clientHistoryYears.set(currentClientId,e.target.value);renderClientDetailAll();};
  body.querySelectorAll('[data-client-order]').forEach(b=>b.onclick=()=>openOrderDetail(b.dataset.clientOrder));
@@ -1476,7 +1535,7 @@ function detailTabHtml(tab) {
     return myOrders.length ? `<table class="data-table"><thead><tr><th>订单号</th><th>金额</th><th>折合 CNY</th><th>状态</th><th>下单日期</th><th>交期</th></tr></thead><tbody>${myOrders.map((o) => `<tr>
       <td><button type="button" class="sales-link" data-client-order="${esc(o.id)}">${esc(o.orderNo || '-')}</button></td>
       <td class="amount">${(Number(o.amount) || 0).toLocaleString()} ${esc(o.currency || '')}</td>
-      <td class="amount cny">${toCNY(Number(o.amount) || 0, o.currency) != null ? fmtMoney(toCNY(Number(o.amount) || 0, o.currency)) : '—'}</td>
+      <td class="amount cny">${orderCny(o) != null ? fmtMoney(orderCny(o)) : '—'}</td>
       <td>${orderStatusTag(o.status)}</td>
       <td class="date">${esc(o.orderDate || '-')}</td>
       <td class="date">${esc(o.deliveryDate || '-')}</td>
@@ -1756,7 +1815,14 @@ function clColOrder() {
     const saved = JSON.parse(localStorage.getItem(CLIENT_COL_ORDER_KEY) || 'null');
     if (Array.isArray(saved) && saved.length) {
       const order = saved.filter((k) => defaults.includes(k));
-      defaults.forEach((k) => { if (!order.includes(k)) { if(k==='contact'||k==='owner')order.splice(Math.max(0,order.indexOf(k==='owner'?'contact':'name')+1),0,k);else order.push(k); } });
+      defaults.forEach((k) => {
+        if (order.includes(k) || k === 'yearOrderCount') return;
+        if (k === 'contact' || k === 'owner') order.splice(order.indexOf(k === 'owner' ? 'contact' : 'name') + 1, 0, k);
+        else order.push(k);
+      });
+      if (defaults.includes('yearOrderCount') && !order.includes('yearOrderCount')) {
+        order.splice(order.indexOf('yearAmount'), 0, 'yearOrderCount');
+      }
       return order;
     }
   } catch (e) {}
@@ -1865,7 +1931,7 @@ const CL_COL_MIN_W = {
   check: 48, star: 56, name: 150, contact: 120, owner: 96, country: 84, phase: 88, grade: 64, source: 84,
   phone: 140, prod: 120, comm: 150, health: 74, ai: 70, created: 92, follow: 114, rel: 76, ops: 126,
 };
-function clColMinW(k) { if(document.querySelector('#crm-clients .crm-client-table'))return ({check:40,star:36,name:200,customerPhase:86,grade:64,owner:100,phase:100,rel:110,follow:110,yearAmount:130,created:92,ops:44})[k]||64;return CL_COL_MIN_W[k] || 50; }
+function clColMinW(k) { if(document.querySelector('#crm-clients .crm-client-table'))return ({check:40,star:36,name:200,customerPhase:86,grade:64,owner:100,phase:100,rel:110,follow:110,yearOrderCount:100,yearAmount:130,created:92,ops:44})[k]||64;return CL_COL_MIN_W[k] || 50; }
 
 // 拖动时的总宽同步：只累加各列（含下限），不动其它列，让被拖的列真正变宽
 function clSyncTableWidth(table, widths) {
@@ -2636,67 +2702,111 @@ function openClientBatchEdit() {
   };
 }
 function openOrderBatchEdit() {
-  const ids = [...orderSelected];
-  if (!ids.length) { toast('请先勾选左侧复选框选择要修改的订单'); return; }
-  const uOpts = assignableUsers().map((u) => '<option value="' + u.id + '">' + esc(u.name || u.username) + '</option>').join('');
-  const sOpts = STATUSES.map((s) => '<option>' + s + '</option>').join('');
-  openModal('批量编辑订单', ''
-    + '<div class="batch-note">已选中 <b>' + ids.length + '</b> 笔订单，将统一修改下面选择的字段</div>'
-    + '<div class="field"><label>修改字段</label><select id="bmField"><option value="status">订单状态</option><option value="owner">业务员</option></select></div>'
-    + '<div class="field" id="bmStatusWrap"><label>新状态</label><select id="bmStatus">' + sOpts + '</select></div>'
-    + '<div class="field hidden" id="bmOwnerWrap"><label>新业务员</label><select id="bmOwner">' + uOpts + '</select></div>'
-    + '<div id="bmResult" class="field full" role="status"></div>'
-    + '<div class="modal-foot"><button type="button" class="btn-ghost" id="bmCancel">取消</button>'
-    + '<button type="submit" class="btn-save">应用到 ' + ids.length + ' 笔订单</button></div>',
-    { plain: true, noFooter: true });
-  const fld = document.getElementById('bmField');
-  fld.onchange = () => {
-    document.getElementById('bmStatusWrap').classList.toggle('hidden', fld.value !== 'status');
-    document.getElementById('bmOwnerWrap').classList.toggle('hidden', fld.value !== 'owner');
-  };
-  document.getElementById('bmCancel').onclick = closeModal;
-  let pendingIds=ids.slice(),submitting=false;
-  const batchForm=$('#modalForm');
-  batchForm.onsubmit = async (e) => {
-    e.preventDefault();
-    if(submitting)return;
-    const field = fld.value;
-    let payload;
-    if (field === 'owner') {
-      const value = document.getElementById('bmOwner').value;
-      if (!value) { toast('请选择业务员'); return; }
-      payload = { owner: value, ownerName: ((allUsers || []).find((u) => u.id === value) || {}).name || '' };
-    } else {
-      payload = { status: document.getElementById('bmStatus').value };
+  openSalesBatchEdit('orders', [...orderSelected], (ids, patch) => {
+    for (const id of ids) {
+      const order = orders.find(row => row.id === id);
+      if (order) Object.assign(order, patch);
+      orderSelected.delete(id);
     }
-    submitting=true;
-    const controls=[...batchForm.querySelectorAll('button,input,select')];controls.forEach(el=>el.disabled=true);
-    const result=batchForm.querySelector('#bmResult'),failures=[],succeeded=[];
-    try {
-      result.textContent='正在批量保存 '+pendingIds.length+' 笔订单…';
-      try {
-        const response=await api('/api/orders/batch',{method:'PATCH',body:JSON.stringify({ids:pendingIds,patch:payload})});
-        const data=await response.json().catch(()=>({}));
-        if(!response.ok)throw Error(response.status===404?'批量接口尚未启用，请重启 CRM 服务':data.error||('服务器返回 '+response.status));
-        if(!Array.isArray(data.succeeded)||!Array.isArray(data.failed))throw Error('服务器返回格式异常');
-        for(const id of pendingIds){
-          if(data.succeeded.includes(id)){
-            succeeded.push(id);
-            const row=orders.find(o=>o.id===id);if(row)Object.assign(row,data.patch||payload);
-          }else failures.push({id,reason:data.failed.find(f=>f.id===id)?.reason||'服务器未确认更新'});
-        }
-      }catch(err){pendingIds.forEach(id=>failures.push({id,reason:err.message||'网络错误，可重试'}));}
-      succeeded.forEach(id=>orderSelected.delete(id));
-      renderOrders();
-      pendingIds=failures.map(x=>x.id);
-      if(!failures.length){toast('已更新 '+succeeded.length+' 笔订单');if(document.getElementById('bmResult')===result)closeModal();}
-      else {
-        const label=id=>(orders.find(o=>o.id===id)?.orderNo)||id;
-        result.innerHTML='<p>成功 '+succeeded.length+' 笔；失败 '+failures.length+' 笔。失败订单已保留，可重试。</p><ul>'+failures.map(f=>'<li>'+esc(label(f.id))+'：'+esc(f.reason)+'</li>').join('')+'</ul>';
-        const submit=result.isConnected?batchForm.querySelector('[type="submit"]'):null;if(submit)submit.textContent='重试 '+failures.length+' 笔失败订单';
-      }
-    }finally{submitting=false;controls.forEach(el=>el.disabled=false);}
+    window.crmSalesOrderBatch?.();
+    renderOrders();
+    window.loadProdStats?.();
+  });
+}
 
+function openSalesBatchEdit(kind, ids, onSaved) {
+  const isQuote = kind === 'quotations';
+  const entity = isQuote ? '报价' : '订单', unit = isQuote ? ' 份报价' : ' 笔订单';
+  if (!ids.length) { toast('请先勾选要修改的' + entity); return; }
+  const actor = currentUser?.id, records = () => isQuote ? window.getAllQuotations() : orders;
+  const labels = new Map(records().map(row => [row.id, (isQuote ? row.quoteNo : row.orderNo) || row.id]));
+  const users = isQuote ? [] : assignableUsers();
+  const otherFields = isQuote ? '' : `
+    <div class="field"><label for="bmField">修改字段</label><select id="bmField" data-no-combo><option value="status">订单状态</option><option value="owner">业务员</option><option value="orderCategory">订单分类</option></select></div>
+    <div class="field" id="bmStatusWrap"><label for="bmStatus">新状态</label><select id="bmStatus" data-no-combo>${STATUSES.map(status => `<option>${esc(status)}</option>`).join('')}</select></div>
+    <div class="field hidden" id="bmOwnerWrap"><label for="bmOwner">新业务员</label><select id="bmOwner" data-no-combo>${users.map(u => `<option value="${esc(u.id)}">${esc(u.name || u.username)}</option>`).join('')}</select></div>`;
+  const categoryOptions = window.FTWOrderAnalysis.categories.map(category => `<option>${esc(category)}</option>`).join('');
+  openModal('批量编辑' + entity, `
+    <div class="batch-note">已选择 <b>${ids.length}</b>${unit}</div>
+    ${otherFields}
+    <div class="field ${isQuote ? '' : 'hidden'}" id="bmCategoryWrap"><label for="bmCategory">订单分类</label><select id="bmCategory" data-no-combo>
+      <option value="">请选择分类</option>${categoryOptions}
+      <option value="__clear__">${isQuote ? '清除分类（暂未指定）' : '清除分类（有来源报价时沿用）'}</option>
+    </select></div>
+    <div id="bmResult" class="field full" role="status"></div>
+    <div class="modal-foot"><button type="button" class="btn-ghost" id="bmCancel">取消</button>
+    <button type="submit" class="btn-save">应用到 ${ids.length}${unit}</button></div>`,
+    { plain: true, noFooter: true });
+
+  const form = $('#modalForm'), field = form.querySelector('#bmField'), result = form.querySelector('#bmResult');
+  const cancel = form.querySelector('#bmCancel'), submit = form.querySelector('[type="submit"]');
+  cancel.onclick = closeModal;
+  if (field) field.onchange = () => {
+    for (const [value, target] of [['status','bmStatusWrap'],['owner','bmOwnerWrap'],['orderCategory','bmCategoryWrap']]) {
+      form.querySelector('#'+target).classList.toggle('hidden', field.value !== value);
+    }
+  };
+
+  let pendingIds = ids, submitting = false;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submitting || actor !== currentUser?.id) return;
+    let patch;
+    switch (field?.value || 'orderCategory') {
+      case 'status': patch = {status:form.querySelector('#bmStatus').value}; break;
+      case 'owner': {
+        const value = form.querySelector('#bmOwner').value;
+        if (!value) { toast('请选择业务员'); return; }
+        patch = {owner:value};
+        break;
+      }
+      case 'orderCategory': {
+        const value = form.querySelector('#bmCategory').value;
+        if (!value) { toast('请选择订单分类'); return; }
+        patch = {orderCategory:value === '__clear__' ? null : value};
+        break;
+      }
+    }
+    submitting = true;
+    const controls = [...form.querySelectorAll('button,select')];
+    controls.forEach(control => control.disabled = true);
+    const body = {ids:pendingIds,patch};
+    if (isQuote) {
+      const selected = new Set(pendingIds);
+      body.baseVersions = Object.fromEntries(records().filter(row => selected.has(row.id)).map(row => [row.id,row.version || 1]));
+    }
+    try {
+      result.textContent = '正在批量保存 ' + pendingIds.length + unit + '…';
+      let succeeded = [], failures = [], savedPatch = patch;
+      try {
+        const response = await api('/api/' + kind + '/batch',{method:'PATCH',body:JSON.stringify(body)});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || '批量保存请求失败（' + response.status + '）');
+        if (!Array.isArray(data.succeeded) || !Array.isArray(data.failed)) throw new Error('服务器返回格式异常');
+        const confirmed = new Set(data.succeeded), reasons = new Map(data.failed.map(row => [row.id,row.reason]));
+        succeeded = pendingIds.filter(id => confirmed.has(id));
+        failures = pendingIds.filter(id => !confirmed.has(id)).map(id => ({id,reason:reasons.get(id) || '未确认更新'}));
+        savedPatch = data.patch || patch;
+      } catch (error) {
+        failures = pendingIds.map(id => ({id,reason:error.message || '网络错误，可重试'}));
+      }
+      if (actor !== currentUser?.id) return;
+      pendingIds = failures.map(row => row.id);
+      if (failures.length && result.isConnected) {
+        result.innerHTML = '<p>成功 '+succeeded.length+' 条，失败 '+failures.length+' 条。可重试失败记录。</p><ul>'+
+          failures.map(row => '<li>'+esc(labels.get(row.id) || row.id)+'：'+esc(row.reason)+'</li>').join('')+'</ul>';
+        submit.textContent = '重试 ' + failures.length + ' 条失败记录';
+      }
+      try { await onSaved(succeeded,savedPatch); }
+      catch { toast('批量修改结果已返回，列表刷新失败'); }
+      if (actor === currentUser?.id && !failures.length) {
+        if (result.isConnected) closeModal();
+        toast('已更新 ' + succeeded.length + unit);
+      }
+    } finally {
+      submitting = false;
+      controls.forEach(control => control.disabled = false);
+    }
   };
 }
 // 客户筛选：按国家 / 来源 / 等级 / 是否成交
@@ -2823,7 +2933,7 @@ function renderOrders() {
   const okPending = $('#okPending'); if (okPending) okPending.textContent = list.filter(o => FTWOrderWorkflow.stage(o) === '待收预付款').length;
   const okProducing = $('#okProducing'); if (okProducing) okProducing.textContent = list.filter(o => o.status === '生产中').length;
   const moneyTotal=rows=>{
-    let sum=0;for(const o of rows){const amount=Number(o.amount)||0;const value=o.currency==='CNY'?amount:toCNY(amount,o.currency);if(value==null&&amount)return '汇率暂不可用';sum+=value||0;}return fmtMoney(sum);
+    let sum=0;for(const o of rows){const amount=Number(o.amount)||0;const value=orderCny(o);if(value==null&&amount)return '汇率暂不可用';sum+=value||0;}return fmtMoney(sum);
   };
   const active = list.filter(o => !FTWOrderWorkflow.isCancelled(o));
   const payments = active.map(o => ({...o, payment:FTWOrderWorkflow.payment(o)}));
@@ -2843,7 +2953,7 @@ function renderOrders() {
 
   if (!list.length) { body.innerHTML = '<tr><td colspan="11" class="empty">暂无符合筛选条件的订单</td></tr>'; return; }
   body.innerHTML = list.map((o) => {
-    const cny = toCNY(Number(o.amount) || 0, o.currency);
+    const cny = orderCny(o);
     const hasShipment = typeof orderHasShipment === 'function' && orderHasShipment(o.orderNo);
     const orderDate = orderDateValue(o);
     return `<tr>
@@ -2982,6 +3092,15 @@ const field = (label, name, val, type = 'text', opts = '') =>
   `<div class="field"><label>${label}</label><input name="${name}" value="${esc(val)}" type="${type}" ${opts}/></div>`;
 const selectField = (label, name, val, options) =>
   `<div class="field"><label>${label}</label><select name="${name}">${options.map((o) => `<option ${o === val ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`;
+
+function orderCategoryField(id, value, emptyLabel) {
+  const { categories, normalizeOrderCategory } = window.FTWOrderAnalysis;
+  const selected = normalizeOrderCategory(value);
+  const options = categories.map(category =>
+    `<option value="${esc(category)}" ${category === selected ? 'selected' : ''}>${esc(category)}</option>`).join('');
+  return `<div class="field"><label for="${id}">订单分类</label><select id="${id}" name="orderCategory" data-no-combo>
+    <option value="">${esc(emptyLabel)}</option>${options}</select></div>`;
+}
 
 // ===== 国家下拉选项（中文显示）：常用外贸国家 + 自动并入已有客户数据里的国家，避免老值丢失 =====
 // 国家和地区：补齐 ISO 地区清单，保留已有业务名称兼容历史记录。
@@ -3331,7 +3450,35 @@ function openClientModal(id, prefill, onSaved) {
     toast('已保存'); closeModal(); loadAll();
   };
 }
-function openOrderModal(id, prefill) {
+function notifyOrderNumberConflict(response, result) {
+  if (response.status !== 409 || result?.code !== 'ORDER_NUMBER_CONFLICT') return false;
+  alert(result.error || '订单编号已存在，请核对原订单。');
+  return true;
+}
+
+function showAiOrderUpdateReview(panel, review, confirmUpdate, dismiss) {
+  const format = value => value == null || value === '' ? '未填写' : esc(value);
+  const items = rows => `<ul>${rows.map(item => `<li><b>${format(item.name)}</b>${item.description ? ' · '+esc(item.description) : ''}
+    · ${format(item.qty)} ${esc(item.unit || '')} × ${format(item.unitPrice)} ${esc(item.currency || '')}${item.lineAmount != null ? ' · 小计 '+format(item.lineAmount) : ''}</li>`).join('')}</ul>`;
+  const changes = review.changes.map(({key,label,old,next}) => key === 'items'
+    ? `<li><details><summary>产品明细 · 原 ${old.length} 行 → 新 ${next.length} 行（替换整组）</summary>
+        <b>原明细</b>${old.length ? items(old) : '<p>未填写</p>'}<b>新明细</b>${items(next)}</details></li>`
+    : `<li><b>${esc(label)}</b> · ${format(old)} → ${format(next)}</li>`).join('');
+  panel.innerHTML = `<h3 id="aiOrderUpdateTitle" tabindex="-1">发现同编号订单，是否覆盖更新？</h3>
+    <p><b>${esc(review.orderNo)}</b> · ${format(review.clientName)}${review.ownerName ? ' · '+esc(review.ownerName) : ''}</p>
+    ${review.stale ? '<p>原订单刚有变动，请重新核对以下内容。</p>' : ''}
+    ${changes ? `<ul>${changes}</ul><p class="muted">确认后在原订单上应用以上变更。</p>` : '<p>核对结果与原订单一致。</p>'}
+    <div class="ai-actions"><button type="button" class="btn-ghost" data-review-cancel>返回核对</button>
+    ${changes ? '<button type="button" class="btn-primary" data-review-confirm>确认覆盖更新</button>' : ''}</div>`;
+  panel.classList.remove('hidden');
+  panel.querySelector('[data-review-cancel]').onclick = dismiss;
+  const button = panel.querySelector('[data-review-confirm]');
+  if (button) button.onclick = () => confirmUpdate({id:review.id,stamp:review.stamp});
+  panel.querySelector('h3').focus({preventScroll:true});
+  panel.scrollIntoView({block:'nearest'});
+}
+
+function openOrderModal(id, prefill, {aiImport = false} = {}) {
   const o = (id && orders.find((x) => x.id === id)) || prefill || {};
   const clientOpts = [...new Set(['', ...clients.map((c) => c.company), ...(o.clientName ? [o.clientName] : [])])];
   const ownerVal = o.owner || (currentUser ? currentUser.id : '');
@@ -3343,7 +3490,8 @@ function openOrderModal(id, prefill) {
     <div id="orderClientPreview" class="field full client-preview hidden"></div>
     ${field('国家', 'country', o.country)}
     ${field('金额', 'amount', o.amount, 'number', 'step="0.01"')}
-    ${selectField('币种', 'currency', o.currency || 'USD', CURRENCIES)}
+    ${selectField('币种', 'currency', o.currency || 'USD', o.currency && !CURRENCIES.includes(o.currency) ? [...CURRENCIES,o.currency] : CURRENCIES)}
+    ${orderCategoryField('orderCategoryInput', o.orderCategory, '暂未指定（有来源报价时沿用）')}
     ${selectField('状态', 'status', o.status || '待确认', STATUSES.includes(o.status)||!o.status?STATUSES:[...STATUSES,o.status])}
     ${selectField('商机阶段', 'stage', o.stage || '初步接触', OPPTY_STAGES)}
     ${field('成交概率(%)', 'probability', o.probability != null ? o.probability : 20, 'number', 'min="0" max="100"')}
@@ -3394,34 +3542,107 @@ function openOrderModal(id, prefill) {
     clientSel.addEventListener('change', (e) => fillFromClient(e.target.value));
     if (o.clientName) fillFromClient(o.clientName); // 编辑时回填预览
   }
-  let orderSaving = false;
-  $('#modalForm').onsubmit = async (e) => {
-    e.preventDefault();
-    if (orderSaving) return;
-    const items=itemEditor();
-    if(items.some(it=>!it.name.trim() || !Number.isFinite(it.qty) || it.qty<=0 || !Number.isFinite(it.unitPrice) || it.unitPrice<0))return toast('请填写产品名称、有效数量和单价');
-    if(items.length && !await orderItemsReady())return;
-    if(items.some(it=>it.lineAmount!=null && (!Number.isFinite(it.lineAmount)||it.lineAmount<0)))return toast('请输入有效的产品金额');
-    const fd = Object.fromEntries(new FormData(e.target).entries());
-    const ownerId = fd.owner || (currentUser ? currentUser.id : '');
-    const ownerName = (allUsers.find((u) => u.id === ownerId) || {}).name || (currentUser ? currentUser.name : '');
-    const linkedClient = clients.find((c) => (c.company || '').trim() === (fd.clientName || '').trim());
-    const body = { ...fd, ...salesPercentValues($('#modalForm'),['productionProgress','depositPercent','paidPercent']), items, clientId: linkedClient ? linkedClient.id : (o.clientId || null), owner: ownerId, ownerName, probability: Number(fd.probability) || 0 };
-    const url = id ? '/api/orders/' + id : '/api/orders';
-    const m = id ? 'PUT' : 'POST';
+  const orderNoInput = form.elements.orderNo;
+  const saveButton = document.querySelector('#modalFoot [type="submit"][form="modalForm"]');
+  const actor = currentUser?.id;
+  const lifecycle = new AbortController();
+  const close = () => lifecycle.abort();
+  for (const event of ['ftw:modal-close','ftw:modal-replace']) {
+    document.addEventListener(event,close,{once:true,signal:lifecycle.signal});
+  }
+  const active = () => !lifecycle.signal.aborted && actor === currentUser?.id;
+  let reviewPanel, orderSaving = false;
+  const changedFields = new Set();
+  let formRevision = 0;
+  const recognizedFields = ['clientName','country','amount','currency','status','orderDate','deliveryDate','paymentTerms','notes'];
+  function hideReview() {
+    if (reviewPanel) reviewPanel.classList.add('hidden');
+  }
+  if (aiImport) {
+    reviewPanel = document.createElement('section');
+    reviewPanel.id = 'aiOrderUpdateReview';
+    reviewPanel.className = 'field full batch-note hidden';
+    reviewPanel.setAttribute('aria-labelledby','aiOrderUpdateTitle');
+    form.prepend(reviewPanel);
+    const onFieldChange = event => {
+      formRevision++;
+      changedFields.add(event.target.name);
+      hideReview();
+    };
+    form.addEventListener('input',onFieldChange,{signal:lifecycle.signal});
+    form.addEventListener('change',onFieldChange,{signal:lifecycle.signal});
+    form.addEventListener('click',event=>{
+      const button = event.target.closest('button');
+      if (button && !reviewPanel.contains(button)) {
+        if (button.id === 'oiUseTotal') changedFields.add('amount');
+        formRevision++;
+        hideReview();
+      }
+    },{signal:lifecycle.signal});
+  }
+  async function save(body, confirmation) {
+    const revision = formRevision;
+    if (orderSaving || !active()) return;
     orderSaving = true;
-    const saveButton=e.target.querySelector('[type="submit"]');
-    if(saveButton)saveButton.disabled=true;
+    if (saveButton) saveButton.disabled = true;
+    const confirmButton = reviewPanel?.querySelector('[data-review-confirm]');
+    if (confirmButton) confirmButton.disabled = true;
     try {
-      const r = await api(url, { method: m, body: JSON.stringify(body) });
-      if (!r.ok) { const j = await r.json().catch(() => ({})); toast('保存失败：' + (j.error || ('HTTP ' + r.status))); return; }
-      toast('已保存'); closeModal(); loadAll();
+      if (!confirmation && body.items.length && !await orderItemsReady()) return;
+      if (!active()) return;
+      const endpoint = aiImport ? '/api/orders/ai-import' : id ? '/api/orders/' + id : '/api/orders';
+      const response = await api(endpoint, {method:id?'PUT':'POST',body:JSON.stringify(confirmation ? {...body,confirmation} : body)});
+      if (!active()) return;
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        if (!active()) return;
+        if (aiImport && response.status === 409 && result.code === 'AI_ORDER_CONFIRM_UPDATE') {
+          if (revision !== formRevision) return toast('表单已修改，请重新保存以核对更新内容');
+          showAiOrderUpdateReview(reviewPanel,result.review,approved=>save(body,approved),()=>{
+            hideReview();
+            orderNoInput.focus();
+          });
+        } else if (notifyOrderNumberConflict(response, result)) orderNoInput.focus();
+        else {
+          if (confirmation) hideReview();
+          toast('保存失败：' + (result.error || ('HTTP ' + response.status)));
+        }
+        return;
+      }
+      toast(confirmation ? '已覆盖更新原订单' : '已保存');
+      closeModal();
+      loadAll().catch(()=>toast('订单已保存，请刷新订单列表'));
     } catch (error) {
-      toast('保存未确认，填写内容已保留。请核对订单后重试：'+error.message);
+      if (active()) toast('保存未确认，填写内容已保留。请核对订单后重试：'+error.message);
     } finally {
-      orderSaving=false;
-      if(saveButton)saveButton.disabled=false;
+      orderSaving = false;
+      if (saveButton) saveButton.disabled = false;
+      if (confirmButton) confirmButton.disabled = false;
     }
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (orderSaving) return;
+    const items = itemEditor();
+    if (items.some(it => !it.name.trim() || !Number.isFinite(it.qty) || it.qty <= 0 || !Number.isFinite(it.unitPrice) || it.unitPrice < 0)) {
+      return toast('请填写产品名称、有效数量和单价');
+    }
+    if (items.some(it => it.lineAmount != null && (!Number.isFinite(it.lineAmount) || it.lineAmount < 0))) {
+      return toast('请输入有效的产品金额');
+    }
+    const fd = Object.fromEntries(new FormData(form));
+    const ownerId = fd.owner || currentUser?.id || '';
+    const ownerName = allUsers.find(u => u.id === ownerId)?.name || currentUser?.name || '';
+    const linkedClient = clients.find(c => (c.company || '').trim() === String(fd.clientName || '').trim());
+    const body = { ...fd, ...salesPercentValues(form,['productionProgress','depositPercent','paidPercent']), items,
+      clientId: linkedClient ? linkedClient.id : (o.clientId || null), owner: ownerId, ownerName, probability: Number(fd.probability) || 0 };
+    if (aiImport) {
+      body.updateFields = recognizedFields.filter(key => changedFields.has(key)
+        || (o[key] != null && o[key] !== '' && !(key === 'amount' && o.amountFromItems)));
+      if (items.length) body.updateFields.push('items');
+      hideReview();
+    }
+    save(body);
   };
 }
 $('#clientAdd').onclick = () => openClientModal();
@@ -3470,7 +3691,7 @@ function openClientDetail(id) {
       <tbody>${myOrders.map((o) => `<tr>
         <td>${esc(o.orderNo || '-')}</td>
         <td>${(Number(o.amount) || 0).toLocaleString()} ${esc(o.currency || '')}</td>
-        <td>${toCNY(Number(o.amount) || 0, o.currency) != null ? fmtMoney(toCNY(Number(o.amount) || 0, o.currency)) : '—'}</td>
+        <td>${orderCny(o) != null ? fmtMoney(orderCny(o)) : '—'}</td>
         <td><span class="stage st-${o.status || '待确认'}">${esc(o.status || '待确认')}</span></td>
         <td>${esc(o.orderDate || (o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '-'))}</td>
         <td>${esc(o.deliveryDate || '-')}</td>
@@ -3479,7 +3700,7 @@ function openClientDetail(id) {
     </table>` : '<div class="muted">暂无订单</div>';
   // 派生字段：创建日期 / 上次成交 / 累计成交金额 / 当前联系人职位
   const myDealOrders = myOrders.filter((o) => FTWOrderWorkflow.isDeal(o));
-  const cumCNY = myDealOrders.reduce((s, o) => s + (toCNY(Number(o.amount) || 0, o.currency) || 0), 0);
+  const cumCNY = myDealOrders.reduce((s, o) => s + (orderCny(o) || 0), 0);
   const dealDates = myDealOrders.map((o) => o.orderDate || o.deliveryDate || (o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '')).filter(Boolean).sort();
   const lastDeal = dealDates.length ? dealDates[dealDates.length - 1] : '-';
   const createdAtStr = (c.createdAt || c.updatedAt) ? new Date(c.createdAt || c.updatedAt).toISOString().slice(0, 10) : '-';
@@ -3624,7 +3845,7 @@ function openClientDetailByName(name) {
       <tbody>${myOrders.map((o) => `<tr>
         <td>${esc(o.orderNo || '-')}</td>
         <td>${(Number(o.amount) || 0).toLocaleString()} ${esc(o.currency || '')}</td>
-        <td>${toCNY(Number(o.amount) || 0, o.currency) != null ? fmtMoney(toCNY(Number(o.amount) || 0, o.currency)) : '—'}</td>
+        <td>${orderCny(o) != null ? fmtMoney(orderCny(o)) : '—'}</td>
         <td><span class="stage st-${o.status || '待确认'}">${esc(o.status || '待确认')}</span></td>
         <td>${esc(o.orderDate || (o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '-'))}</td>
         <td>${esc(o.deliveryDate || '-')}</td>
@@ -4350,7 +4571,12 @@ function openUserMgmt(keepOpen) {
       const ord = [...new Set(saved.filter((k) => keys.includes(k)))];
       keys.forEach((k) => {
         if (ord.includes(k)) return;
-        if (tableKey(table)==='orderBody' && k==='owner') ord.splice(Math.max(0,ord.indexOf('c2')+1),0,k);
+        if (['clientSource','orderCategory'].includes(k) && ['qtBody','orderBody'].includes(tableKey(table))) {
+          const docKey = tableKey(table) === 'qtBody' ? 'quoteNo' : 'c1';
+          const anchor = k === 'orderCategory' && ord.includes('clientSource') ? 'clientSource' : docKey;
+          const index = ord.indexOf(anchor), ops = ord.indexOf('ops');
+          ord.splice(index >= 0 ? index + 1 : ops >= 0 ? ops : ord.length, 0, k);
+        } else if (tableKey(table)==='orderBody' && k==='owner') ord.splice(Math.max(0,ord.indexOf('c2')+1),0,k);
         else if (tableKey(table)==='productBody' && k !== 'ops' && ord.includes('ops')) ord.splice(ord.indexOf('ops'),0,k);
         else ord.push(k);
       });
@@ -4684,4 +4910,4 @@ function bindOrderItems(o){
   wrap.addEventListener('input',()=>{wrap.querySelectorAll('.oi-row').forEach((row,i)=>{row.querySelector('[data-oi=lineAmount]').placeholder=orderItemAmount({...read()[i],lineAmount:null})||0;});total();});$('#oiAdd').onclick=()=>{items=read();items.push({name:'',description:'',qty:1,unit:'SET',unitPrice:0});draw();};$('#oiUseTotal').onclick=()=>{$('#modalForm [name="amount"]').value=total().toFixed(2);};$('#modalForm [name="currency"]').addEventListener('change',total);draw();return read;
 }
 
-["ftw:quotationsChanged","ftw:inquiriesChanged","ftw:dataReady"].forEach(name=>window.addEventListener(name,()=>{if(document.querySelector("#view-client-detail.active"))renderClientDetailAll();}));
+["ftw:quotationsChanged","ftw:inquiriesChanged","ftw:dataReady","ftw:orderExchangeReady"].forEach(name=>window.addEventListener(name,()=>{if(document.querySelector("#view-client-detail.active"))renderClientDetailAll();}));

@@ -11,7 +11,7 @@ const AGENT_MAX_ACTIONS = 5;        // 单次请求返回的写动作上限
 const AGENT_TOOL_RESULT_LIMIT = 6000; // 注入回对话的工具结果字符上限
 const AGENT_MSG_CHAR_LIMIT = 20000; // 单条消息内容上限（防大文件文本/超长粘贴打爆上下文）
 
-const QUERY_TOOLS = new Set(['query_clients', 'query_client_detail', 'query_inquiries', 'crm_stats']);
+const QUERY_TOOLS = new Set(['query_clients', 'query_client_detail', 'query_inquiries', 'crm_stats', 'query_orders', 'query_order_detail', 'query_products', 'query_product_detail']);
 
 // ---------------- 动作块解析（容错：围栏/尾随空白/非法 JSON 跳过） ----------------
 function parseAgentActions(raw) {
@@ -77,6 +77,10 @@ function agentSystemPrompt(statsSummary) {
 - query_client_detail：客户360°详情。params: clientId(必填)
 - query_inquiries：查询询盘。params: status(可选), days(最近N天，可选), limit(默认10)
 - crm_stats：整体统计。params: 无
+- query_orders：查询订单。params: keyword(订单号/客户/国家关键词，可选), status(可选), clientId(可选), days(最近N天下单，可选), limit(默认10，最大20)
+- query_order_detail：订单详情（含明细、付款、生产进度）。params: orderId 或 orderNo(二选一)
+- query_products：查询产品库，每条产品附带历史报价次数(historyCount)、最新价、价格区间。params: keyword(名称/型号/编码/别名，可选), category(可选), status(在用/待完善/停用，可选), hasHistory(true=只看有历史报价的，可选), sortBy(history_count=按历史报价次数从多到少，可选), limit(默认10，最大20)。注意：产品自带 price 多为空，真实价格以历史报价为准
+- query_product_detail：产品详情及历史报价价格区间。params: productId(必填)
 - create_client：创建客户（需用户确认）。params: company(必填), country, contactName, contactEmail, contactPhone, source
 - create_inquiry：创建询盘（需用户确认）。params: clientName(必填), product, country, contactName, contactEmail, source, expectedAmount, currency
 - create_contact：为客户添加联系人（需用户确认）。params: clientId(必填), name(必填), role, email, phone
@@ -84,10 +88,10 @@ function agentSystemPrompt(statsSummary) {
 - create_task：创建任务（需用户确认）。params: title(必填), dueDate(YYYY-MM-DD), priority(高/中/低), notes
 - update_client_stage：更新客户阶段/状态（需用户确认）。params: clientId(必填), stage(必填，阶段值如 潜在/跟进中/报价/样品/成交/流失), nextFollowUp(下次跟进日期 YYYY-MM-DD，可选)
 - update_inquiry_status：更新询盘状态（需用户确认）。params: inquiryId(必填), status(必填，如 新询盘/已报价/等回复/谈判中/成交/输单), nextFollowAt(下次跟进日期，可选)
-- navigate：跳转页面。params: view(clients/enquiry/orders/tasks/quotations/reminders/dashboard)
+- navigate：跳转页面。params: view(clients/enquiry/orders/tasks/quotations/reminders/dashboard/products/suppliers)
 
 ## 规则
-1. 涉及具体数据（客户、询盘、统计）必须先调用查询工具拿真实数据，禁止编造数字或客户名。
+1. 涉及具体数据（客户、询盘、订单、产品、价格、统计）必须先调用查询工具拿真实数据，禁止编造数字或客户名。
 2. 用户要求创建/记录时：字段齐全就直接输出写工具块；关键字段（如公司名、任务标题）缺失则先追问一句。
 3. "给某客户建询盘/记沟通/加联系人"类指令：先用 query_clients 查到该客户拿 clientId，再输出写工具块（params 带 clientId）。
 4. 一次回复最多输出 3 个写动作块；查询动作块不限但避免浪费。
@@ -179,6 +183,101 @@ async function execQueryTool(tool, params, ctx) {
       orders: { total: orders.length, byStatus: byOrderStatus },
       tasks: { open: openTasks.length, dueToday: openTasks.filter((t) => t.dueDate === today).length, overdue: openTasks.filter((t) => t.dueDate && t.dueDate < today).length },
       overdueFollowUps: overdueClients,
+    };
+  }
+
+  if (tool === 'query_orders') {
+    let list = vis(await readJson(files.ORDERS_FILE));
+    const kw = String(params.keyword || '').toLowerCase();
+    if (kw) list = list.filter((o) => [o.orderNo, o.clientName, o.country, o.notes].some((v) => (v || '').toLowerCase().includes(kw)));
+    if (params.status) list = list.filter((o) => (o.status || '') === String(params.status));
+    if (params.clientId) list = list.filter((o) => o.clientId === params.clientId);
+    if (params.days) {
+      const days = Math.max(1, Math.min(3650, Number(params.days) || 30));
+      const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+      list = list.filter((o) => !o.orderDate || String(o.orderDate).slice(0, 10) >= since);
+    }
+    list = list.slice().sort((a, b) => String(b.orderDate || '').localeCompare(String(a.orderDate || '')));
+    const total = list.length;
+    const items = list.slice(0, limit).map((o) => ({
+      id: o.id, orderNo: o.orderNo, clientName: o.clientName, country: o.country, amount: o.amount, currency: o.currency,
+      status: o.status, orderDate: o.orderDate, deliveryDate: o.deliveryDate, paidPercent: o.paidPercent, productionProgress: o.productionProgress,
+    }));
+    return { tool, items, total };
+  }
+
+  if (tool === 'query_order_detail') {
+    const all = await readJson(files.ORDERS_FILE);
+    const o = all.find((x) => (params.orderId && x.id === params.orderId) || (params.orderNo && x.orderNo === String(params.orderNo)));
+    if (!o) return { tool, error: '未找到该订单' };
+    if (!canAccessRecord(user, o.owner)) return { tool, error: '无权限查看该订单' };
+    return {
+      tool,
+      order: {
+        id: o.id, orderNo: o.orderNo, clientName: o.clientName, clientId: o.clientId, country: o.country, amount: o.amount, currency: o.currency,
+        status: o.status, orderDate: o.orderDate, deliveryDate: o.deliveryDate, paymentTerms: o.paymentTerms, depositPercent: o.depositPercent,
+        paidPercent: o.paidPercent, productionProgress: o.productionProgress, quoteId: o.quoteId, inquiryId: o.inquiryId, ownerName: o.ownerName,
+        notes: String(o.notes || '').slice(0, 300),
+        items: (Array.isArray(o.items) ? o.items : []).slice(0, 30).map((i) => ({ name: i.name, model: i.model, qty: i.qty, unit: i.unit, unitPrice: i.unitPrice, amount: i.amount })),
+      },
+    };
+  }
+
+  if (tool === 'query_products') {
+    let list = await ctx.readProducts();
+    const kw = String(params.keyword || '').toLowerCase();
+    if (kw) list = list.filter((p) => [p.name, p.nameEn, p.code, p.model, p.category, ...(p.aliases || [])].some((v) => (v || '').toLowerCase().includes(kw)));
+    if (params.category) list = list.filter((p) => (p.category || '') === String(params.category));
+    if (params.status) list = list.filter((p) => (p.status || '') === String(params.status));
+    const history = ctx.visibleProductHistory ? await ctx.visibleProductHistory() : [];
+    const stat = new Map();
+    for (const r of history) {
+      if (!r.productId || r.disposition !== 'linked') continue;
+      const g = stat.get(r.productId) || { count: 0, min: null, max: null, latest: null };
+      g.count++;
+      if (r.unitPrice != null && Number.isFinite(r.unitPrice)) {
+        g.min = g.min == null ? r.unitPrice : Math.min(g.min, r.unitPrice);
+        g.max = g.max == null ? r.unitPrice : Math.max(g.max, r.unitPrice);
+        if (r.date && (!g.latest || g.latest.date < r.date)) g.latest = { date: r.date, price: r.unitPrice, currency: r.currency, unit: r.unit };
+      }
+      stat.set(r.productId, g);
+    }
+    const withHistory = list.filter((p) => stat.has(p.id)).length;
+    if (params.hasHistory === true || params.hasHistory === 'true') list = list.filter((p) => stat.has(p.id));
+    if (params.sortBy === 'history_count') list = list.slice().sort((a, b) => (stat.get(b.id)?.count || 0) - (stat.get(a.id)?.count || 0));
+    const total = list.length;
+    const items = list.slice(0, limit).map((p) => {
+      const g = stat.get(p.id);
+      return {
+        id: p.id, name: p.name, code: p.code, model: String(p.model || '').slice(0, 120), category: p.category, unit: p.unit,
+        status: p.status, price: p.price ?? null, currency: p.currency || '',
+        historyCount: g ? g.count : 0, historyMin: g ? g.min : null, historyMax: g ? g.max : null, latestHistory: g ? g.latest : null,
+      };
+    });
+    return { tool, items, total, productsWithHistory: withHistory };
+  }
+
+  if (tool === 'query_product_detail') {
+    const p = (await ctx.readProducts()).find((x) => x.id === params.productId);
+    if (!p) return { tool, error: '未找到该产品' };
+    const history = ctx.visibleProductHistory ? await ctx.visibleProductHistory() : [];
+    const rows = history.filter((r) => r.productId === p.id && r.unitPrice != null);
+    const groups = {};
+    for (const r of rows) {
+      const k = (r.currency || '') + '|' + (r.unit || '');
+      const g = groups[k] || (groups[k] = { currency: r.currency, unit: r.unit, min: r.unitPrice, max: r.unitPrice, count: 0 });
+      g.min = Math.min(g.min, r.unitPrice); g.max = Math.max(g.max, r.unitPrice); g.count++;
+    }
+    const recent = rows.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, 8)
+      .map((r) => ({ date: r.date, clientName: r.clientName, qty: r.qty, unitPrice: r.unitPrice, currency: r.currency, tradeTerms: r.tradeTerms, quoteNo: r.quoteNo }));
+    return {
+      tool,
+      product: {
+        id: p.id, name: p.name, nameEn: p.nameEn, code: p.code, model: String(p.model || '').slice(0, 600), category: p.category, unit: p.unit,
+        status: p.status, price: p.price ?? null, currency: p.currency || '', leadTime: p.leadTime, parameters: String(p.parameters || '').slice(0, 600),
+        description: String(p.description || '').slice(0, 400), industries: p.industries || [], tags: p.tags || [],
+      },
+      historyPriceRanges: Object.values(groups), recentHistory: recent,
     };
   }
 

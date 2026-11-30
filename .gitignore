@@ -54,3 +54,9 @@ playwright-report/
 !extensions/alibaba-cs-helper/icons/icon16.png
 !extensions/alibaba-cs-helper/icons/icon48.png
 !extensions/alibaba-cs-helper/icons/icon128.png
+
+# Generated category illustrations and synthetic analytics screenshots.
+!public/category-images/*.jpg
+!docs/screenshots/product-analysis-synthetic.jpg
+!docs/screenshots/order-analysis-synthetic.jpg
+!docs/screenshots/audit-synthetic.jpg

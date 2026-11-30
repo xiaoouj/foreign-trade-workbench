@@ -58,7 +58,7 @@ function isbCountryLabel(country) {
   function setF(k,v){F[k]=F[k]===v?'':v;page=1;render()}
   function match(q,skip){
     return (skip==='o'||!F.o||q.o===F.o)&&(skip==='y'||!F.y||q.d.slice(0,4)===F.y)&&(skip==='m'||!F.m||q.d.slice(5,7)===F.m)&&
-      (skip==='src'||!F.src||q.srcN===F.src)&&(skip==='k'||!F.k||q.kc===F.k)&&(skip==='s'||!F.s||q.s===F.s);
+      (skip==='src'||!F.src||q.srcN===F.src)&&(skip==='k'||!F.k||q.kc===F.k)&&(skip==='s'||!F.s||F.s.split('|').indexOf(q.s)>-1);
   }
 
   var state='ok',page=1,PER=12,sortK='flag',sortDir=-1,srcSort='n',ctryAll=false,dq='';
@@ -142,11 +142,23 @@ function isbCountryLabel(country) {
   }
 
   function stages(R){
-    var n=R.length||1,rows=ORDER.map(function(s){var a=R.filter(function(q){return q.s===s});return {s:s,n:a.length,a:sumCNY(a)}}).filter(function(x){return x.n||ACTIVE.indexOf(x.s)>-1||x.s==='成交'});
-    var max=Math.max.apply(null,rows.map(function(x){return x.n}).concat([1]));
-    function li(x){return '<li><button class="'+(F.s===x.s?'on':'')+'" aria-pressed="'+(F.s===x.s)+'" data-s="'+x.s+'" data-flow-stage="'+x.s+'"><span class="tag t-'+STG[x.s].k+'">'+x.s+'</span><span class="bar"><i style="width:'+(x.n/max*100)+'%;background:'+STG[x.s].c+'"></i></span><span class="n num">'+x.n+'</span><span class="p">'+Math.round(x.n/n*100)+'%</span><span class="a">'+(x.a?fmtCNY(x.a):'—')+'</span></button></li>'}
-    $('#isbFunnel').innerHTML='<li class="cap">推进中</li>'+rows.filter(function(x){return ACTIVE.indexOf(x.s)>-1}).map(li).join('')+'<li class="sep" role="presentation"></li><li class="cap">结果</li>'+rows.filter(function(x){return ACTIVE.indexOf(x.s)<0}).map(li).join('');
-    $('#isbFunnel').onclick=function(e){var b=e.target.closest('button');if(b)setF('s',b.dataset.s)};
+    var n=R.length,el=$('#isbFunnel');
+    if(!n){el.innerHTML='<div class="empty">没有符合条件的询盘</div>';el.onclick=null;return}
+    var P=[['新询盘',['新询盘'],'#5B8CFF'],['已报价',['已报价'],'#F4B740'],['跟进中',['等回复','谈判中'],'#36C2A0'],['成交',['成交'],'#2BB673'],['暂缓',['暂缓'],'#F28C4B'],['无效/输单',['无效','输单'],'#EF5A5A']];
+    Object.keys(STG).forEach(function(s){if(!P.some(function(p){return p[1].indexOf(s)>-1}))P[4][1].push(s)});
+    var rows=P.map(function(p){var a=R.filter(function(q){return p[1].indexOf(q.s)>-1});return {t:p[0],k:p[1].join('|'),c:p[2],n:a.length,a:sumCNY(a)}});
+    var max=Math.max.apply(null,rows.map(function(x){return x.n}).concat([1])),C=150,R0=30,R1=128,rr=14,f=function(v){return v.toFixed(1)};
+    var pt=function(a,r){return [C+r*Math.sin(a),C-r*Math.cos(a)]};
+    var defs='',petals=rows.map(function(x,i){
+      var a0=i*Math.PI/3-Math.PI/6+.075,a1=a0+Math.PI/3-.15,am=(a0+a1)/2,ri=R0+rr*.6,ro=R1-rr,p1=pt(am,ri),p2=pt(a0+.06,ro),p3=pt(a1-.06,ro);
+      var d='M'+f(p1[0])+' '+f(p1[1])+'L'+f(p2[0])+' '+f(p2[1])+'A'+ro+' '+ro+' 0 0 1 '+f(p3[0])+' '+f(p3[1])+'Z',on=F.s===x.k,glow=pt(am,R0+22),lab=pt(am,(R0+R1)/2+8),op=x.n?.3+.5*x.n/max:0;
+      defs+='<mask id="cvm'+i+'" maskUnits="userSpaceOnUse" x="0" y="0" width="300" height="300"><path d="'+d+'" fill="#fff" stroke="#fff" stroke-width="28" stroke-linejoin="round"/></mask>';
+      return '<g class="pt'+(on?' on':'')+(F.s&&!on?' dim':'')+'" role="button" tabindex="0" aria-pressed="'+on+'" data-s="'+esc(x.k)+'" aria-label="'+esc(x.t)+' '+x.n+' 条" style="--c:'+x.c+'"><title>'+esc(x.t)+' '+x.n+' 条 · '+Math.round(x.n/n*100)+'%'+(x.a?' · 预计 '+fmtCNY(x.a):'')+'</title><path class="base" d="'+d+'"/><g mask="url(#cvm'+i+')"><circle class="heat" cx="'+f(glow[0])+'" cy="'+f(glow[1])+'" r="'+f(26+30*x.n/max)+'" fill="'+x.c+'" fill-opacity="'+op.toFixed(2)+'" filter="url(#cvblur)"/></g><text x="'+f(lab[0])+'" y="'+f(lab[1]-2)+'" class="pn">'+x.n+'</text><text x="'+f(lab[0])+'" y="'+f(lab[1]+15)+'" class="pl">'+esc(x.t)+'</text></g>';
+    }).join('');
+    var won=rows[3].n,valid=n-cnt(R,function(q){return q.s==='无效'}),quoted=rows[1].n+rows[2].n+won+cnt(R,function(q){return q.s==='输单'}),fresh=rows[0].n;
+    el.innerHTML='<div class="cv-wrap"><svg class="cv-flower" viewBox="0 0 300 300" role="group" aria-label="询盘阶段转化图"><defs><filter id="cvblur" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="300"><feGaussianBlur stdDeviation="16"/></filter>'+defs+'</defs>'+petals+'</svg><div class="cv-side"><div class="cv-big"><b class="num">'+n+'</b><span>条询盘</span></div><div class="cv-line"><div class="cv-h"><b class="num">'+pct(won,quoted,0)+'</b> 报价转化</div><p>进入报价的 '+quoted+' 条中成交 '+won+' 条 · 有效转化 '+pct(won,valid,0)+'</p></div>'+(fresh?'<button class="cv-cta" data-s="新询盘">跟进 '+fresh+' 条新询盘 <span aria-hidden="true">→</span></button>':'<span class="cv-done">新询盘已全部跟进</span>')+'</div></div>';
+    el.onclick=function(e){var b=e.target.closest('[data-s]');if(b){if(b.classList.contains('cv-cta'))F.s='';setF('s',b.dataset.s)}};
+    el.onkeydown=function(e){var b=e.target.closest('g[data-s]');if(b&&(e.key==='Enter'||e.key===' ')){e.preventDefault();setF('s',b.dataset.s)}};
   }
 
   function sources(){
@@ -163,7 +175,22 @@ function isbCountryLabel(country) {
     var R=ALL.filter(function(q){return match(q,'o')});
     var rows=uniqR(R,function(q){return q.o}).map(function(x){var a=R.filter(function(q){return q.o===x[0]});return {k:x[0],n:x[1],act:cnt(a,function(q){return ACTIVE.indexOf(q.s)>-1}),w:cnt(a,function(q){return q.s==='成交'}),late:cnt(a,function(q){return q.late})}});
     $('#isbOwnerTable').innerHTML='<thead><tr><th>负责人</th><th class="r">询盘</th><th class="r">推进中</th><th class="r">成交</th><th class="r">成交率</th><th class="r">逾期</th></tr></thead><tbody>'+rows.map(function(x){return '<tr class="click'+(F.o===x.k?' on':'')+'" tabindex="0" data-v="'+esc(x.k)+'"><td>'+(x.k==='__unassigned__'?'<span class="tag t-bad">未分配</span>':esc(ownerLabel(x.k)))+'</td><td class="r numc">'+x.n+'</td><td class="r numc">'+x.act+'</td><td class="r numc">'+x.w+'</td><td class="r"><span class="rate'+(x.n>=5&&x.w/x.n>=.1?' hi':'')+'">'+Math.round(x.w/x.n*100)+'%</span></td><td class="r">'+(x.late?'<span class="tag t-bad">'+x.late+'</span>':'<span class="numc" style="color:var(--faint)">0</span>')+'</td></tr>'}).join('')+'</tbody>';
+    ownerRadar(R,rows);
     bindRows('#isbOwnerTable','o');
+  }
+  function ownerRadar(R,rows){
+    var el=$('#isbOwnerRadar'),COL=['#4C7DFF','#21B8A6','#F2A23A','#9B7BE8'];
+    var L=rows.filter(function(x){return x.k!=='__unassigned__'&&x.n>=3}).slice(0,4).map(function(x){var a=R.filter(function(q){return q.o===x.k});return {k:x.k,name:ownerLabel(x.k),v:[x.n,x.act/x.n,x.w/x.n,x.act?1-x.late/x.act:1,sumCNY(a.filter(function(q){return q.s==='成交'}))],raw:[x.n+' 条',pct(x.act,x.n),pct(x.w,x.n),x.act?pct(x.act-x.late,x.act):'—',fmtW(sumCNY(a.filter(function(q){return q.s==='成交'})))+'元']}});
+    if(L.length<2){el.innerHTML='';el.hidden=true;return}
+    el.hidden=false;
+    var AX=['询盘量','推进率','成交率','按时跟进','成交金额'],M=AX.map(function(_,i){return Math.max.apply(null,L.map(function(o){return o.v[i]}))||1});
+    var W=360,H=250,cx=180,cy=124,RR=86,at=function(i,r){var a=-Math.PI/2+i*2*Math.PI/5;return [cx+r*Math.cos(a),cy+r*Math.sin(a)]},f=function(v){return v.toFixed(1)};
+    var rings=[.25,.5,.75,1].map(function(t){return '<circle cx="'+cx+'" cy="'+cy+'" r="'+f(RR*t)+'"/>'}).join('');
+    var spokes=AX.map(function(_,i){var p=at(i,RR);return '<line x1="'+cx+'" y1="'+cy+'" x2="'+f(p[0])+'" y2="'+f(p[1])+'"/>'}).join('');
+    var labs=AX.map(function(t,i){var p=at(i,RR+16),an=Math.abs(p[0]-cx)<4?'middle':p[0]>cx?'start':'end';return '<text x="'+f(p[0])+'" y="'+f(p[1]+(p[1]<cy-RR?-2:p[1]>cy+10?10:4))+'" text-anchor="'+an+'">'+t+'</text>'}).join('');
+    var polys=L.map(function(o,j){var on=F.o===o.k,dim=F.o&&!on,pts=o.v.map(function(v,i){return at(i,Math.max(.04,v/M[i])*RR).map(f).join(',')}).join(' ');return '<polygon class="op'+(on?' on':'')+(dim?' dim':'')+'" points="'+pts+'" fill="'+COL[j]+'" stroke="'+COL[j]+'"><title>'+esc(o.name)+'：'+AX.map(function(t,i){return t+' '+o.raw[i]}).join(' · ')+'</title></polygon>'+o.v.map(function(v,i){var p=at(i,Math.max(.04,v/M[i])*RR);return '<circle class="od'+(dim?' dim':'')+'" cx="'+f(p[0])+'" cy="'+f(p[1])+'" r="3" stroke="'+COL[j]+'"/>'}).join('')}).join('');
+    el.innerHTML='<svg class="or-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="业务员多维对比"><g class="gr">'+rings+spokes+'</g>'+polys+'<g class="ax">'+labs+'</g></svg><div class="or-key">'+L.map(function(o,j){return '<button data-v="'+esc(o.k)+'" aria-pressed="'+(F.o===o.k)+'" class="'+(F.o===o.k?'on':'')+'"><i style="background:'+COL[j]+'"></i>'+esc(o.name)+'</button>'}).join('')+'<span>各维度以表现最好的业务员为满分 · 悬停看实际值</span></div>';
+    el.onclick=function(e){var b=e.target.closest('button[data-v]');if(b)setF('o',b.dataset.v)};
   }
   function bindRows(t,k){var el=$(t);el.onclick=function(e){var r=e.target.closest('tr.click');if(r)setF(k,r.dataset.v)};el.onkeydown=function(e){var r=e.target.closest('tr.click');if(r&&(e.key==='Enter'||e.key===' ')){e.preventDefault();setF(k,r.dataset.v);var n=$(t+' tr[data-v="'+CSS.escape(r.dataset.v)+'"]');n&&n.focus()}}}
 
@@ -198,7 +225,7 @@ function isbCountryLabel(country) {
       :'<tr><td colspan="8"><div class="empty">'+ic('search')+'<h3>没有找到匹配的询盘</h3><p>换个关键词，或清除上方筛选。</p></div></td></tr>')+'</tbody>';
     $$('#isbDetailTable [data-isb-id]').forEach(b=>b.onclick=()=>window.openInqModal?.(b.dataset.isbId));
     $$('#isbDetailTable th button').forEach(function(b){b.addEventListener('click',function(){var k=b.dataset.k;if(sortK===k)sortDir=-sortDir;else{sortK=k;sortDir=k==='d'||k==='cny'||k==='flag'?-1:1}detail(ALL.filter(function(q){return match(q)}));var nb=$('#isbDetailTable th button[data-k="'+k+'"]');nb&&nb.focus()})});
-    var pg='';for(var i=1;i<=pages;i++)pg+='<button aria-current="'+(i===page)+'" aria-label="第 '+i+' 页" data-p="'+i+'">'+i+'</button>';
+    var pg=window.CRMPrototype.pageNav(page,pages,'data-p','true',true);
     $('#isbPager').innerHTML='<span>共 '+rows.length+' 条 · 第 '+((page-1)*PER+(rows.length?1:0))+'–'+Math.min(page*PER,rows.length)+' 条</span><span class="pg"><button data-p="'+(page-1)+'" aria-label="上一页"'+(page<=1?' disabled':'')+'>‹</button>'+pg+'<button data-p="'+(page+1)+'" aria-label="下一页"'+(page>=pages?' disabled':'')+'>›</button></span>';
   }
   $('#isbPager').addEventListener('click',function(e){var b=e.target.closest('button');if(!b||b.disabled)return;page=+b.dataset.p;detail(ALL.filter(function(q){return match(q)}));$('#inqstats-dh').scrollIntoView({block:'start'})});
