@@ -58,23 +58,66 @@
     else {selected=Math.max(0,Math.min(choices.length-1,selected+(event.key==='ArrowDown'?1:-1)));paintSearch();results.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'nearest'});}
   },true);
   const aiToggle = document.getElementById('flowAIToggle');
-  window.toggleFlowAssistant = open => {
-    const assistant = document.getElementById('flowAssistant');
-    if (!assistant || (!currentUser && open !== false)) return;
-    assistant.hidden = typeof open === 'boolean' ? !open : !assistant.hidden;
-    aiToggle.setAttribute('aria-expanded',String(!assistant.hidden));
-    if (!assistant.hidden) assistant.querySelector('#aiChatInput')?.focus();
+  const aiContext = document.getElementById('flowAIContext');
+  const signedIn = () => !!currentUser && window.__ftwNoticeUser?.id === currentUser.id;
+  const pageAI = {
+    quotations: {label:'AI 识别报价单', open:()=>openAiOrderRegister('quote')},
+    orders: {label:'AI 识别订单', open:()=>openAiOrderRegister('order')},
+    enquiry: {label:'AI 智能登记询盘', open:()=>openAiRegister()}
   };
-  aiToggle.onclick=()=>window.toggleFlowAssistant();
-  document.addEventListener('keydown',event=>{
-    if(event.key==='Escape' && !palette.open && !document.querySelector('#modal.open'))window.toggleFlowAssistant(false);
+  const activePage = () => document.querySelector('main > .view.active')?.id.slice('view-'.length);
+  function updateAIEntries(view = activePage()) {
+    const action = signedIn() && pageAI[view];
+    aiToggle.hidden = !signedIn();
+    aiContext.hidden = !action;
+    if (!action) return;
+    aiContext.title = action.label;
+    aiContext.setAttribute('aria-label', action.label);
+    aiContext.querySelector('span').textContent = action.label;
+  }
+
+  window.toggleFlowAssistant = open => {
+    if (open !== false && !signedIn()) return;
+    const assistant = open === false ? document.getElementById('flowAssistant') : ensureFlowAssistant();
+    const wasOpen = !!assistant && !assistant.hidden;
+    const next = typeof open === 'boolean' ? open : !wasOpen;
+    const returnFocus = wasOpen && !next && assistant.contains(document.activeElement);
+    if (assistant) assistant.hidden = !next;
+    aiToggle.setAttribute('aria-expanded', String(next));
+    aiToggle.setAttribute('aria-label', next ? '收起 AI 助手' : '打开 AI 助手');
+    aiToggle.title = next ? '收起 AI 助手' : 'AI 助手';
+    if (next) assistant.querySelector('#aiChatInput')?.focus();
+    else if (returnFocus && signedIn()) aiToggle.focus();
+  };
+  aiToggle.onclick = () => window.toggleFlowAssistant();
+  aiContext.onclick = () => {
+    const action = signedIn() && pageAI[activePage()];
+    if (!action) return;
+    window.toggleFlowAssistant(false);
+    action.open();
+  };
+
+  const previousActivation = window.onViewActivated;
+  window.onViewActivated = view => {
+    updateAIEntries(view);
+    previousActivation?.(view);
+  };
+  document.addEventListener('ftw:session-change', () => {
+    if (!signedIn()) window.toggleFlowAssistant(false);
+    updateAIEntries();
   });
-  new MutationObserver(()=>{
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !palette.open && !document.querySelector('#modal.open')) {
+      window.toggleFlowAssistant(false);
+    }
+  });
+  new MutationObserver(() => {
     if (!document.getElementById('loginOverlay').classList.contains('hidden')) {
       if (palette.open) palette.close();
       window.toggleFlowAssistant(false);
     }
-  }).observe(document.getElementById('loginOverlay'),{attributes:true,attributeFilter:['class']});
+  }).observe(document.getElementById('loginOverlay'), {attributes:true, attributeFilter:['class']});
+  updateAIEntries();
   const tabs = document.createElement('div');
   tabs.className = 'flow-todo-filters'; tabs.setAttribute('aria-label','待办类型');
   tabs.innerHTML = '<button type="button" data-todo-scope="all" aria-pressed="true">全部 <span class="db-tab-count" id="dbTodoAll">0</span></button><button type="button" data-todo-scope="follow" aria-pressed="false">询盘跟进 <span class="db-tab-count" id="dbTodoFollow">0</span></button><button type="button" data-todo-scope="task" aria-pressed="false">任务 <span class="db-tab-count" id="dbTodoTask">0</span></button>';

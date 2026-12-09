@@ -205,13 +205,45 @@ export function validateProduct(input, previous = {}, groups = globalThis.FTWPro
 }
 
 // Only well-described, unambiguous order lines become new catalog drafts.
-export function planOrderProducts(order, products, now = Date.now()) {
+export function planOrderProducts(order, products, now = Date.now(), groups = globalThis.FTWProductTaxonomy.groups) {
   const {itemIdentity, isCharge, productMatcher} = globalThis.FTWOrderProducts;
+  const {classify} = globalThis.FTWProductTaxonomy;
   const matcher = productMatcher(products), additions = [];
   const sensitiveText = /https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:收货|交货|客户)地址|(?:consignee|shipping address|contact person|payment terms)|(?:手机号|联系方式|客户名称)/i;
-  const items = order.items.map(line => {
-    if (!line || typeof line !== 'object' || isCharge(line)) return line;
+  const items = order.items.map(input => {
+    if (!input || typeof input !== 'object') return input;
+    const {catalogProductId, catalogCategoryGroup, ...line} = input;
+    if (catalogProductId || catalogCategoryGroup) {
+      if (isCharge(line)) throw error('费用请录入订单的附加费用。');
+      if (catalogProductId && catalogCategoryGroup) throw error('请选择关联已有产品或选大类新建。');
+      delete line.productId;
+      delete line.productSnapshot;
+    }
+    if (isCharge(line)) return line;
+    if (catalogProductId) {
+      const product = typeof catalogProductId === 'string' && matcher.byLink(catalogProductId);
+      if (!product || product.status === '停用') throw error('所选产品已不存在或停用，请重新选择。',409);
+      return {...line,productId:product.id};
+    }
     const match = matcher.match(line);
+    if (catalogCategoryGroup) {
+      if (!groups.includes(catalogCategoryGroup)) throw error('产品大类无效，请重新选择。');
+      const {name,model,unit} = itemIdentity(line);
+      if (sensitiveText.test(name+' '+model)) throw error('请从产品名称和规格中移除客户联系或交货信息。');
+      if (match.ambiguous) throw error('产品库有多条相符档案，请直接选择已有产品。',409);
+      if (match.product) {
+        if (classify(match.product,groups).categoryGroup !== catalogCategoryGroup) {
+          throw error('产品库已有同规格产品，请选择现有档案或核对所选大类。',409);
+        }
+        return {...line,productId:match.product.id};
+      }
+      const fields = validateProduct({name,model,unit,description:model,categoryGroup:catalogCategoryGroup}, {}, groups);
+      const product = {...fields,id:randomUUID(),status:'待完善',source:'订单明细',
+        owner:order.owner || '',ownerName:order.ownerName || '',createdAt:now,updatedAt:now};
+      matcher.add(product);
+      additions.push(product);
+      return {...line,productId:product.id};
+    }
     if (match.product) return line.productId === match.product.id ? line : {...line,productId:match.product.id};
     if (match.hasCandidates) return line;
     const {name,model,unit} = itemIdentity(line);

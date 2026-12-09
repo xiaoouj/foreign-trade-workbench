@@ -6,7 +6,8 @@
 // 依赖全部由 server.js 注入（readJson / RBAC / AI 辅助函数），本模块无状态、无直接 IO。
 
 const AGENT_MAX_LOOPS = 8;          // 单次请求内 LLM 调用上限（查询工具循环）
-const AGENT_LLM_TIMEOUT = 90000;    // 单次 LLM 调用超时（毫秒）
+const AGENT_LLM_TIMEOUT = 55000;    // 单次 LLM 调用超时（毫秒）
+const AGENT_TOTAL_TIMEOUT = Number(process.env.FTW_AGENT_TOTAL_TIMEOUT) || 55000; // 整次请求总预算（对齐 cpolar ~60s 网关上限）
 const AGENT_MAX_ACTIONS = 5;        // 单次请求返回的写动作上限
 const AGENT_TOOL_RESULT_LIMIT = 6000; // 注入回对话的工具结果字符上限
 const AGENT_MSG_CHAR_LIMIT = 20000; // 单条消息内容上限（防大文件文本/超长粘贴打爆上下文）
@@ -229,7 +230,10 @@ async function execQueryTool(tool, params, ctx) {
     if (kw) list = list.filter((p) => [p.name, p.nameEn, p.code, p.model, p.category, ...(p.aliases || [])].some((v) => (v || '').toLowerCase().includes(kw)));
     if (params.category) list = list.filter((p) => (p.category || '') === String(params.category));
     if (params.status) list = list.filter((p) => (p.status || '') === String(params.status));
-    const history = ctx.visibleProductHistory ? await ctx.visibleProductHistory() : [];
+    const candidateIds = list.length <= 200 ? list.map((p) => p.id) : undefined;
+    const history = ctx.visibleProductPriceRows
+      ? await ctx.visibleProductPriceRows(candidateIds)
+      : (ctx.visibleProductHistory ? await ctx.visibleProductHistory() : []);
     const stat = new Map();
     for (const r of history) {
       if (!r.productId || r.disposition !== 'linked') continue;
@@ -258,9 +262,13 @@ async function execQueryTool(tool, params, ctx) {
   }
 
   if (tool === 'query_product_detail') {
-    const p = (await ctx.readProducts()).find((x) => x.id === params.productId);
+    const p = ctx.readProductById
+      ? await ctx.readProductById(params.productId)
+      : (await ctx.readProducts()).find((x) => x.id === params.productId);
     if (!p) return { tool, error: '未找到该产品' };
-    const history = ctx.visibleProductHistory ? await ctx.visibleProductHistory() : [];
+    const history = ctx.visibleProductHistoryForProduct
+      ? await ctx.visibleProductHistoryForProduct(p.id)
+      : (ctx.visibleProductHistory ? await ctx.visibleProductHistory() : []);
     const rows = history.filter((r) => r.productId === p.id && r.unitPrice != null);
     const groups = {};
     for (const r of rows) {
@@ -305,8 +313,17 @@ export async function handleAiAgent(res, body, ctx) {
     const actions = [];
     const queryResults = [];
     let finalText = '';
+    const totalBudget = Math.max(10000, Math.min(Number(ctx.totalTimeoutMs) || AGENT_TOTAL_TIMEOUT, 180000));
+    const deadline = Date.now() + totalBudget;
+    let timedOut = false;
 
     for (let i = 0; i < AGENT_MAX_LOOPS; i++) {
+      if (ctx.clientSignal?.aborted) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 1500) { timedOut = true; break; }
+      const stepTimeout = Math.min(remaining, Number(cfg.timeout) || AGENT_LLM_TIMEOUT, AGENT_LLM_TIMEOUT);
+      const timeoutSignal = ctx.abortAfter(stepTimeout);
+      const signal = ctx.clientSignal ? AbortSignal.any([timeoutSignal, ctx.clientSignal]) : timeoutSignal;
       const payload = {
         model: cfg.model,
         messages: [{ role: 'system', content: sys }, ...convo],
@@ -316,7 +333,7 @@ export async function handleAiAgent(res, body, ctx) {
         method: 'POST',
         headers: ctx.aiHeaders(cfg),
         body: JSON.stringify(payload),
-        signal: ctx.abortAfter(Math.min(Number(cfg.timeout) || AGENT_LLM_TIMEOUT, AGENT_LLM_TIMEOUT)),
+        signal,
       });
       if (!upstream.ok) {
         const txt = await upstream.text();
@@ -336,19 +353,30 @@ export async function handleAiAgent(res, body, ctx) {
 
       const toolMsgs = [];
       for (const q of queries) {
+        if (ctx.clientSignal?.aborted) return;
+        if (deadline - Date.now() <= 1500) { timedOut = true; break; }
         let result;
         try { result = await execQueryTool(q.tool, q.params, ctx); }
         catch (e) { result = { tool: q.tool, error: '查询失败：' + (e && e.message ? e.message : String(e)) }; }
         queryResults.push({ tool: q.tool, params: q.params, result });
         toolMsgs.push(`工具 ${q.tool} 结果：` + JSON.stringify(result).slice(0, AGENT_TOOL_RESULT_LIMIT));
       }
+      if (timedOut) break;
       convo.push({ role: 'assistant', content: msg });
       convo.push({ role: 'user', content: toolMsgs.join('\n') + '\n（以上为工具返回的真实数据。请据此回答用户；若用户此前有创建/记录意图且字段已明确，请输出对应写工具块；否则直接回答，不要提及工具机制。）' });
     }
 
+    if (ctx.clientSignal?.aborted) return;
+    if (timedOut && !finalText && !actions.length) {
+      return sendJson(res, 504, { error: `AI 管家响应超时（已达单次 ${Math.round(totalBudget / 1000)} 秒上限），请简化问题或分步提问` });
+    }
     if (!finalText && !actions.length) finalText = '（多次查询后仍未得出结论，请换个说法再试）';
     return sendJson(res, 200, { text: finalText, actions, queryResults });
   } catch (e) {
+    if (ctx.clientSignal?.aborted) return;
+    if (e && e.name === 'AbortError') {
+      return sendJson(res, 504, { error: 'AI 管家响应超时，请简化问题或稍后重试' });
+    }
     return sendJson(res, 502, { error: ctx.aiErrMsg(e, cfg || {}) });
   }
 }

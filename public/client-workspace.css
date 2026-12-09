@@ -68,3 +68,74 @@ html body #view-clients:is([data-client-state="pending"],[data-client-state="err
  #view-clients .client-page-footer{gap:10px}#view-clients .client-select-page{order:-1;width:100%}#view-clients #clientBatchBar{top:112px}
 }
 @media(prefers-reduced-motion:reduce){#view-clients .client-loading-line{animation:none}}
+
+#crm-clients .tbl-wrap[hidden]{display:none}
+#crm-clients .client-email{overflow-wrap:anywhere}
+#crm-clients .client-year-amount{font-variant-numeric:tabular-nums;white-space:nowrap}
+#crm-clients .client-year-amount small{display:block;color:var(--muted);font-size:11px}
+#crm-clients .client-card-flags{display:grid;gap:4px;justify-items:end;flex-shrink:0}
+#crm-clients .client-card-options{display:grid;gap:6px;margin:0 0 10px;font-size:12px}
+#crm-clients .client-card-options div{display:flex;gap:12px;justify-content:space-between}
+#crm-clients .client-card-options dt{color:var(--muted);flex-shrink:0}
+#crm-clients .client-card-options dd{margin:0;text-align:right;min-width:0;overflow-wrap:anywhere}
+
+html body #modalForm .col-cfg-row[hidden],.col-year-picker [hidden]{display:none}
+.col-year-picker{margin:0 0 12px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.col-year-picker summary{cursor:pointer;font-size:13px;color:var(--ink);padding:2px 0}
+.col-year-picker summary [data-year-summary]{float:right;color:var(--ink-soft);font-size:12px}
+.col-year-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:9px}
+.col-year-controls input[type=search]{flex:1 1 116px;width:auto;min-width:0;font-size:12px}
+.col-year-options{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:5px 8px;max-height:145px;overflow:auto;margin-top:8px}
+.col-year-options label{display:flex;align-items:center;gap:7px;min-height:32px;cursor:pointer;font-size:13px}
+.col-year-options input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--brand)}
+.col-year-empty{margin:8px 0 0;font-size:12px}
+
+html[data-theme-style="flow"] body #crm-clients #clp-fpanel{
+ width:min(510px,calc(100vw - 24px));max-height:min(76vh,650px);overflow:hidden;
+ box-sizing:border-box;padding:14px;gap:11px;
+}
+#clp-fpanel .client-filter-content{
+ display:flex;flex-direction:column;gap:14px;min-height:0;
+ overflow:auto;overscroll-behavior:contain;padding:2px;
+}
+#clp-fpanel fieldset{flex:none;border:0;margin:0;padding:0;min-width:0}
+#clp-fpanel legend{padding:0;margin:0 0 9px;font-size:13px;font-weight:650;color:var(--ink)}
+#clp-fpanel .client-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 10px}
+#clp-fpanel .client-filter-wide{grid-column:1/-1}
+#clp-fpanel .client-filter-range{display:grid;gap:5px;font-size:12px;color:var(--muted)}
+#clp-fpanel .client-filter-range input{width:100%;min-width:0;height:34px;box-sizing:border-box;font-size:13px}
+#clp-fpanel .client-filter-range input:disabled,#clp-fpanel select:disabled{opacity:.65;cursor:default}
+#clp-fpanel .client-filter-range small{font-size:11px;color:var(--muted)}
+#clp-fpanel .client-filter-actions{
+ flex:none;display:flex;justify-content:flex-end;align-items:center;gap:8px;
+ border-top:1px solid var(--line);padding-top:9px;
+}
+#clp-fmoreInfo{margin-right:auto;color:var(--muted);font-size:12px}
+@media(max-width:820px){
+ html[data-theme-style="flow"] body #crm-clients #clp-fpanel{width:auto}
+}
+
+/* 客户详情抽屉增强：当地时间 + 联系人 */
+html[data-theme-style="flow"] body #crm-clients .clp-tz{display:flex;align-items:center;gap:7px;margin-top:9px;padding:7px 10px;border:1px solid var(--line-2);border-radius:8px;background:var(--panel);font:500 12.5px var(--sans);color:var(--ink-2);width:fit-content;font-variant-numeric:tabular-nums}
+html[data-theme-style="flow"] body #crm-clients .clp-tz .dim{color:var(--muted);font-size:11.5px}
+html[data-theme-style="flow"] body #crm-clients .clp-tz-dot{width:7px;height:7px;border-radius:50%;background:#c3ccd8;flex:none}
+html[data-theme-style="flow"] body #crm-clients .clp-tz[data-working=yes] .clp-tz-dot{background:#34a853;box-shadow:0 0 0 3px rgba(52,168,83,.15)}
+html[data-theme-style="flow"] body #crm-clients .clp-contact-sec{margin-top:14px}
+html[data-theme-style="flow"] body #crm-clients .clp-contact-sec h4{margin:0 0 8px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:8px;color:var(--ink-2)}
+html[data-theme-style="flow"] body #crm-clients .clp-contact-sec h4 .n{font:700 12px var(--num);color:var(--muted)}
+html[data-theme-style="flow"] body #crm-clients .clp-contact-sec h4 .link{margin-left:auto;font-size:12px;font-weight:500}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts{display:grid;gap:8px}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .contact-row{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:center;padding:9px 10px;border:1px solid var(--line-2);border-radius:10px}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .contact-avatar{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .contact-name{font-size:13.5px;font-weight:600;color:var(--ink)}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .contact-meta{font-size:12px;color:var(--muted);margin-top:2px;min-height:14px}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .contact-meta:empty{display:none}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .contact-meta .num{font-variant-numeric:tabular-nums}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .clp-ph-t{font-size:11.5px;padding:0}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .clp-cem{color:var(--brand-ink);text-decoration:none}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .clp-cem:hover{text-decoration:underline}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .contact-ops .link{font-size:12px}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .clp-nocontact{margin:2px 0 0;font-size:12.5px}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts .tag-primary{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:99px;background:var(--brand);color:#fff;font-size:10.5px;font-weight:600;vertical-align:1px}
+html[data-theme-style="flow"] body #crm-clients .clp-contact-sec h4{font-weight:500;color:var(--muted)}
+html[data-theme-style="flow"] body #crm-clients #clp-drContacts{margin-bottom:2px}

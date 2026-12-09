@@ -1,6 +1,7 @@
 // Business validation and authoritative quotation revisions (shared by JSON/MySQL APIs).
 import './public/order-analysis.js';
-const {categories: orderCategories, normalizeOrderCategory} = globalThis.FTWOrderAnalysis;
+const orderAnalysis = globalThis.FTWOrderAnalysis;
+const {normalizeOrderCategory} = orderAnalysis;
 const percentageFields = ['productionProgress', 'depositPercent', 'paidPercent'];
 export function normalizeSalesFields(input, fields = percentageFields) {
   const out = { ...input };
@@ -8,7 +9,7 @@ export function normalizeSalesFields(input, fields = percentageFields) {
     if (out.orderCategory === '' || out.orderCategory == null) out.orderCategory = null;
     else {
       out.orderCategory = normalizeOrderCategory(out.orderCategory);
-      if (!orderCategories.includes(out.orderCategory)) throw new Error('无效订单分类');
+      if (!orderAnalysis.categories.includes(out.orderCategory)) throw new Error('无效订单分类');
     }
   }
   for (const key of fields) {

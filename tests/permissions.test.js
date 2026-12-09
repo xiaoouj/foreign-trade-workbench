@@ -91,7 +91,8 @@ test('business permissions: roles, modules, aggregation, attachments and direct 
   await json('PUT','/api/users/'+outsider.id,manager,{role:'admin'},403);
   await json('GET','/api/audit',manager,undefined,403);
   await json('PUT','/api/ai/config',sales,{baseUrl:'http://untrusted'},403);
-  await json('GET','/api/mail/imap',sales,undefined,403);
+  await json('GET','/api/mail/imap',sales,undefined,410);
+  await json('POST','/api/mail/send',admin,{to:'a@b.com'},410);
   await json('PUT','/api/users/'+sales.id,sales,{role:'admin'});
   assert.equal((await json('GET','/api/me',sales)).role,'sales');
   const third=await createUser('thirdManager','manager',otherManager.id);

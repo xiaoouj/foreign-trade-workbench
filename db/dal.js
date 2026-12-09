@@ -14,6 +14,7 @@ const DATA_DIR = process.env.FTW_DATA_DIR ? path.resolve(process.env.FTW_DATA_DI
 let pool = null;
 let mode = 'json';            // 'mysql' | 'json'
 let usersCache = [];          // 同步读取用的用户缓存（getCurrentUser 是同步的）
+let historyHasProductIdCol = false; // product_history.product_id 生成列索引是否就绪
 
 const AI_DEFAULT = {
   baseUrl: 'http://localhost:11434/v1',
@@ -35,8 +36,8 @@ const ARRAYS = {
     int: ['createdAt', 'updatedAt'], bool: ['isPrimary'],
   },
   orders: {
-    fields: ['id', 'orderNo', 'clientName', 'country', 'amount', 'currency', 'status', 'orderDate', 'deliveryDate', 'paymentTerms', 'notes', 'owner', 'ownerName', 'clientId', 'source', 'quoteId', 'createdAt', 'updatedAt', 'items', 'productionProgress', 'depositPercent', 'paidPercent', 'inquiryId', 'orderCategory', 'orderFx'],
-    int: ['createdAt', 'updatedAt'], json: ['items','orderFx'], dec: ['amount','productionProgress','depositPercent','paidPercent'], date: ['orderDate', 'deliveryDate'],
+    fields: ['id', 'orderNo', 'clientName', 'country', 'amount', 'currency', 'status', 'orderDate', 'deliveryDate', 'paymentTerms', 'notes', 'owner', 'ownerName', 'clientId', 'source', 'quoteId', 'createdAt', 'updatedAt', 'items', 'productionProgress', 'depositPercent', 'paidPercent', 'depositAmount', 'paidAmount', 'stage', 'probability', 'inquiryId', 'orderCategory', 'orderFx'],
+    int: ['createdAt', 'updatedAt'], json: ['items','orderFx'], dec: ['amount','productionProgress','depositPercent','paidPercent','depositAmount','paidAmount','probability'], date: ['orderDate', 'deliveryDate'],
   },
   inquiries: {
     fields: ['id', 'clientName', 'country', 'contactName', 'contactEmail', 'source', 'receivedAt', 'product', 'model', 'status', 'expectedAmount', 'currency', 'sampleSent', 'owner', 'lastFollowAt', 'nextFollowAt', 'notes', 'createdAt', 'updatedAt', 'ownerName', 'contactPhone', 'wonAt', 'clientId', 'chatLog', 'attachments','stageLog','lastStageReason','originQuoteId','followLog'],
@@ -248,12 +249,27 @@ export async function initDAL() {
       if (!itemColumns.length) await pool.query('ALTER TABLE `orders` ADD COLUMN `items` JSON NULL');
     } catch (error) { error.orderItemsMigration = true; throw error; }
     try {
-      for (const [table,columns] of Object.entries({orders:{inquiryId:'TEXT',orderCategory:'TEXT',orderFx:'JSON',productionProgress:'DECIMAL(5,2)',depositPercent:'DECIMAL(5,2)',paidPercent:'DECIMAL(5,2)'},quotations:{orderCategory:'TEXT',depositPercent:'DECIMAL(5,2)',tradeTerms:'TEXT',revisionHistory:'JSON'},inquiries:{stageLog:'JSON',lastStageReason:'TEXT',originQuoteId:'TEXT',followLog:'JSON'}})) {
+      for (const [table,columns] of Object.entries({orders:{inquiryId:'TEXT',orderCategory:'TEXT',orderFx:'JSON',productionProgress:'DECIMAL(5,2)',depositPercent:'DECIMAL(5,2)',paidPercent:'DECIMAL(5,2)',depositAmount:'DECIMAL(18,2)',paidAmount:'DECIMAL(18,2)',stage:'TEXT',probability:'DECIMAL(5,2)'},quotations:{orderCategory:'TEXT',depositPercent:'DECIMAL(5,2)',tradeTerms:'TEXT',revisionHistory:'JSON'},inquiries:{stageLog:'JSON',lastStageReason:'TEXT',originQuoteId:'TEXT',followLog:'JSON'}})) {
         const [existing]=await pool.query('SHOW COLUMNS FROM `'+table+'`');
         const names=new Set(existing.map(c=>c.Field));
         for(const [column,type] of Object.entries(columns)) if(!names.has(column)) await pool.query('ALTER TABLE `'+table+'` ADD COLUMN `'+column+'` '+type+' NULL');
       }
     } catch(error) { error.salesMigration=true; throw error; }
+    // 为 product_history 大表补充 product_id 存储生成列与索引，避免按产品查历史价全表扫描 JSON
+    try {
+      const [phCols] = await pool.query("SHOW COLUMNS FROM `product_history` LIKE 'product_id'");
+      if (!phCols.length) {
+        await pool.query("ALTER TABLE `product_history` ADD COLUMN `product_id` VARCHAR(64) AS (JSON_VALUE(data, '$.productId')) STORED");
+      }
+      const [phIdx] = await pool.query("SHOW INDEX FROM `product_history` WHERE Key_name = 'idx_ph_product_id'");
+      if (!phIdx.length) {
+        await pool.query('ALTER TABLE `product_history` ADD INDEX `idx_ph_product_id` (`product_id`)');
+      }
+      historyHasProductIdCol = true;
+    } catch (e) {
+      historyHasProductIdCol = false;
+      console.warn('[dal] product_history 索引初始化跳过:', e && e.message);
+    }
     await seedDefaults();
     // 注意：此时缓存尚未建立，必须用 readUsersTable() 直接读表，不能调 readCollection('users')（它返回的是空缓存）
     usersCache = await readUsersTable();
@@ -289,17 +305,57 @@ export async function writeCollection(base, data) {
   if (ARRAYS[base]) { await writeArray(base, data); return; }
 }
 
-async function readArray(base) {
+async function readArray(base, ids) {
   const desc = ARRAYS[base];
   const table = tableOf(base);
   if (desc.generic) {
-    const [rows] = await pool.query(`SELECT id, data FROM \`${table}\``);
+    const [rows] = await pool.query(`SELECT id, data FROM \`${table}\``+(ids?' WHERE id IN (?)':''), ids?[ids]:[]);
     // MariaDB 的 JSON 列会被 mysql2 自动解析成对象；字符串则再解析一次
     return rows.map((r) => ((typeof r.data === 'string' ? safeParse(r.data) : r.data) || { id: r.id }));
   }
   const cols = desc.fields.map((c) => '`' + c + '`').join(', ');
   const [rows] = await pool.query(`SELECT ${cols} FROM \`${table}\``);
   return rows.map((r) => rowToObj(r, desc));
+}
+
+export async function readProductsById(ids) {
+  return ids.length ? readArray('products',ids) : [];
+}
+
+export async function readHistoryByIds(ids) {
+  return ids && ids.length ? readArray('product-history', ids) : [];
+}
+
+const priceFields = ['productId','owner','clientName','kind','disposition','unitPrice','currency','date','qty','unit','model','tradeTerms'];
+const priceJson = priceFields.map(field=>`'${field}',JSON_EXTRACT(data,'$.${field}')`).join(',');
+const priceProductIdExpr = () => (historyHasProductIdCol ? '`product_id`' : "JSON_VALUE(data,'$.productId')");
+export async function readHistoryByProductIds(ids) {
+  if (!ids || !ids.length) return [];
+  const [rows] = await pool.query(`SELECT id, data FROM \`product_history\` WHERE ${priceProductIdExpr()} IN (?)`, [ids]);
+  return rows.map((r) => ((typeof r.data === 'string' ? safeParse(r.data) : r.data) || { id: r.id }));
+}
+export async function readCatalogPriceRows(ids) {
+  if (ids && !ids.length) return [];
+  const col = priceProductIdExpr();
+  const condition = ids ? `${col} IN (?)` : `${col} IS NOT NULL`;
+  const [rows] = await pool.query(`SELECT JSON_OBJECT(${priceJson}) AS data FROM product_history WHERE ${condition}`,ids?[ids]:[]);
+  return rows.map(row=>typeof row.data==='string' ? JSON.parse(row.data) : row.data);
+}
+
+async function writeGenericBatched(conn, table, list, upsert = false) {
+  let batch = [], bytes = 0;
+  const suffix = upsert ? ' ON DUPLICATE KEY UPDATE data = VALUES(data)' : '';
+  const flush = async () => {
+    if (!batch.length) return;
+    await conn.query(`INSERT INTO \`${table}\` (id, data) VALUES ?${suffix}`, [batch]);
+    batch = []; bytes = 0;
+  };
+  for (const row of list) {
+    const text = JSON.stringify(row), size = Buffer.byteLength(text);
+    if (batch.length >= 100 || bytes + size > 512 * 1024) await flush();
+    batch.push([row.id, text]); bytes += size;
+  }
+  await flush();
 }
 
 async function writeArray(base, data) {
@@ -311,9 +367,7 @@ async function writeArray(base, data) {
     await conn.beginTransaction();
     if (desc.generic) {
       await conn.query(`DELETE FROM \`${table}\``);
-      for (const o of list) {
-        await conn.query(`INSERT INTO \`${table}\` (id, data) VALUES (?, ?)`, [o.id, JSON.stringify(o)]);
-      }
+      await writeGenericBatched(conn, table, list, false);
     } else {
       const cols = desc.fields;
       const ph = cols.map(() => '?').join(', ');
@@ -480,6 +534,27 @@ export async function commitCatalog(collections, connection) {
         batch.push([row.id, text]); bytes += size;
       }
       await flush();
+    }
+    await conn.commit();
+  } catch (error) { await conn.rollback(); throw error; }
+  finally { conn.release(); }
+}
+
+// 增量更新产品库相关集合：按主键 UPSERT / 指定 ID 删除，避免每次改 1 条记录就 DELETE+重插整张大表。
+export async function upsertCatalog(collections, connection, removals = {}) {
+  const allowed = new Set(['products', 'product-history', 'product-documents', 'product-imports', 'product-category-settings']);
+  const conn = connection || await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    for (const [base, rows] of Object.entries(collections || {})) {
+      if (!allowed.has(base) || !Array.isArray(rows)) throw new Error('Invalid catalog collection');
+      if (!rows.length) continue;
+      await writeGenericBatched(conn, tableOf(base), rows, true);
+    }
+    for (const [base, ids] of Object.entries(removals || {})) {
+      if (!allowed.has(base) || !Array.isArray(ids)) throw new Error('Invalid catalog removal');
+      if (!ids.length) continue;
+      await conn.query('DELETE FROM `' + tableOf(base) + '` WHERE id IN (?)', [ids]);
     }
     await conn.commit();
   } catch (error) { await conn.rollback(); throw error; }

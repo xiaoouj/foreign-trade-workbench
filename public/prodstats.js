@@ -13,8 +13,10 @@
   const NO_DETAIL = '订单未登记产品明细';
   const colors = ['#254cab', '#5076d7', '#12a3a8', '#0b737a', '#8a65cd', '#b34a84', '#d26d3d', '#896b47', '#2c875c', '#ab5561', '#70899c', '#c4ccda'];
   const GROUPS = [...groups, UNKNOWN].map((name, i) => [name, colors[i]]);
-  const { categories: orderTypes, pending: ORDER_PENDING, quotationLookup, readOrderCategory, quoteFunnel } = window.FTWOrderAnalysis;
-  const ORDER_GROUPS = [...orderTypes, ORDER_PENDING].map((name, i) => [name, [colors[0], colors[2], colors[4], colors[6], colors[8], colors[11]][i]]);
+  const { pending: ORDER_PENDING, quotationLookup, readOrderCategory, quoteFunnel } = window.FTWOrderAnalysis;
+  const orderTypes = () => [...window.FTWOrderAnalysis.categories, ORDER_PENDING];
+  const orderColors = [0,2,4,6,8,1,3,5,7,9,10].map(index=>colors[index]);
+  const orderPalette = () => orderTypes().map((name, i)=>[name, name===ORDER_PENDING ? colors[11] : orderColors[i % orderColors.length]]);
   const dashboards = { products: $('#psKpis'), orders: $('#psOrderCards') };
   const defaults = {
     products: { shareStyle: 'donut' },
@@ -163,7 +165,7 @@
         const detail = c.subcategories.get(subName) || { name: subName, amount: 0, items: new Map(), orders: new Set() };
         detail.amount += cny;
         detail.orders.add(o.id);
-        const name = ln.name.slice(0, 80), key = JSON.stringify([name, ln.unit]);
+        const name = ln.name, key = JSON.stringify([name, ln.unit]);
         const it = detail.items.get(key) || { name, qty: 0, unit: ln.unit, amount: 0, orders: new Set() };
         it.qty += ln.qty; it.amount += cny; it.orders.add(o.id); detail.items.set(key, it);
         c.subcategories.set(subName, detail);
@@ -180,7 +182,7 @@
     return { fees, cats: [...cats.values()].sort((a, b) => b.amount - a.amount), total, orderCount, pending, monthGroup, biggest, noDetail, unconverted };
   }
   function aggregateOrders(deals, p, sourceQuote) {
-    const counts = new Map([...orderTypes, ORDER_PENDING].map(cat => [cat, { cat, count: 0, amount: 0 }]));
+    const counts = new Map(orderTypes().map(cat => [cat, { cat, count: 0, amount: 0 }]));
     const rows = [], monthOrders = new Map();
     let total = 0, biggest = 0, unconverted = 0;
     for (const { order, date } of deals) {
@@ -534,7 +536,7 @@
       return;
     }
     list.hidden = false;
-    const radarTitle = isProduct ? (state.cat ? '产品细分类占比' : '产品大类占比') : '五类订单占比';
+    const radarTitle = isProduct ? (state.cat ? '产品细分类占比' : '产品大类占比') : '订单类别占比';
     const canDrawRadar = data.length && (!isProduct || data.filter(row => row.name !== UNKNOWN).length >= 3);
     chart.hidden = style !== 'radar' || !canDrawRadar;
     chart.innerHTML = chart.hidden ? '' : radar(data, radarTitle);
@@ -555,6 +557,11 @@
       return `<section class="ps-subcategory" data-subcategory="${esc(sub.name)}"><h4 tabindex="-1"><span>${esc(sub.name)}</span><b>¥${wan(sub.amount)}</b></h4><ul class="ps-items">${rows}</ul></section>`;
     }).join('');
   }
+  function productRanks(rows) {
+    const n = rows.length;
+    return new Map(rows.map((row, i) => [row.cat, n < 3 ? '' : i < Math.ceil(n / 3) ? 'good' : i >= n - Math.ceil(n / 3) ? 'weak' : 'mid']));
+  }
+  const rankLabel = rank => ({good: '畅销', mid: '一般', weak: '偏弱'})[rank] || '—';
   function renderProducts(deals, p, comparison, prefs) {
     const category = state.cat;
     const tier = category ? '细分类' : '大类';
@@ -572,7 +579,7 @@
       : catalog.palette || GROUPS;
     const bucketColors = new Map(palette);
     const prevMap = new Map(previousBuckets.map(c => [c.cat, c.amount]));
-    const real = current.filter(c => c.cat !== UNKNOWN && c.cat !== NO_DETAIL), n = real.length, max = real[0]?.amount || 0;
+    const real = current.filter(c => c.cat !== UNKNOWN && c.cat !== NO_DETAIL), max = real[0]?.amount || 0;
     $('#psProductScope').hidden = !category;
     $('#psProductScopeName').textContent = category;
     $('#psProductShareTitle').textContent = category ? category + ' · 细分类占比' : '产品大类占比';
@@ -580,7 +587,7 @@
     $('#psProductMonthlyBasis').textContent = '按产品' + tier + '堆叠 · 折合 CNY';
     $('#psProductRankTitle').textContent = '产品' + tier + '排行';
     $('#psProductRankHint').textContent = category ? '点击查看单品' : '点击查看细分类占比';
-    const tagOf = new Map(real.map((c, i) => [c.cat, n < 3 ? '' : i < Math.ceil(n / 3) ? 'good' : i >= n - Math.ceil(n / 3) ? 'weak' : 'mid']));
+    const tagOf = productRanks(real);
     const unk = cur.cats.find(c => c.cat === UNKNOWN)?.amount || 0;
     const amountLeaders = real.slice(0, 3).map(c => [`<i class="ps-dot-c" style="background:${bucketColors.get(c.cat)}"></i>${esc(c.cat)}`, `¥${wan(c.amount)} <span class="ps-dim">${cur.total ? (c.amount / cur.total * 100).toFixed(0) : 0}%</span>`]);
     const known = cur.orderCount-cur.unconverted, previousKnown = (before?.orderCount||0)-(before?.unconverted||0);
@@ -635,7 +642,7 @@
     $('#psCats').innerHTML = shown.map(c => {
       const t = tagOf.get(c.cat) || '', old = prevMap.get(c.cat), pc = cur.total ? c.amount / cur.total * 100 : 0;
       const chg = comparison ? (old ? `${c.amount >= old ? '▲' : '▼'}${Math.abs((c.amount - old) / old * 100).toFixed(0)}%` : '新增') : '';
-      return `<li><button class="ps-category-open" type="button" ${category ? 'data-product-detail' : 'data-cat'}="${esc(c.cat)}"><span class="ps-ch"><span>${esc(c.cat)}${t ? `<u class="${t}">${t === 'good' ? '畅销' : t === 'weak' ? '偏弱' : '一般'}</u>` : ''}</span><b>¥${wan(c.amount)} · ${pc.toFixed(1)}%</b></span><span class="ps-bar ${t}"><i style="width:${max ? Math.max(2, c.amount / max * 100) : 0}%"></i>${max && real.length > 2 ? `<em style="left:${(cur.total - (category ? 0 : unk)) / real.length / max * 100}%" title="${tier}平均 ¥${wan((cur.total - (category ? 0 : unk)) / real.length)}"></em>` : ''}</span><span class="ps-cf"><span>${c.orders.size} 单</span><span class="${old && c.amount < old ? 'down' : 'up'}">${chg}</span></span></button></li>`;
+      return `<li><button class="ps-category-open" type="button" ${category ? 'data-product-detail' : 'data-cat'}="${esc(c.cat)}"><span class="ps-ch"><span>${esc(c.cat)}${t ? `<u class="${t}">${rankLabel(t)}</u>` : ''}</span><b>¥${wan(c.amount)} · ${pc.toFixed(1)}%</b></span><span class="ps-bar ${t}"><i style="width:${max ? Math.max(2, c.amount / max * 100) : 0}%"></i>${max && real.length > 2 ? `<em style="left:${(cur.total - (category ? 0 : unk)) / real.length / max * 100}%" title="${tier}平均 ¥${wan((cur.total - (category ? 0 : unk)) / real.length)}"></em>` : ''}</span><span class="ps-cf"><span>${c.orders.size} 单</span><span class="${old && c.amount < old ? 'down' : 'up'}">${chg}</span></span></button></li>`;
     }).join('') || '<li class="ps-empty">该区间没有成交订单</li>';
     $('#psMore').hidden = current.length <= 8;
     $('#psMore').textContent = state.showAll ? '收起' : '显示全部';
@@ -654,7 +661,13 @@
   }
   let orderRows = [];
   const orderFilter = $('#psOrderFilter');
-  orderFilter.innerHTML += [...orderTypes, ORDER_PENDING].map(type => `<option>${esc(type)}</option>`).join('');
+  function syncOrderFilters() {
+    const names = orderTypes(), selected = orderFilter.value;
+    if (orderFilter.options.length === names.length + 1 &&
+        names.every((name,i)=>orderFilter.options[i+1].value===name)) return;
+    orderFilter.replaceChildren(new Option('全部类别',''),...names.map(name=>new Option(name,name)));
+    orderFilter.value = names.includes(selected) ? selected : '';
+  }
   const orderLink = order => `<a class="ps-repeat-order" href="#/order-detail?id=${esc(encodeURIComponent(order.id))}">${esc(order.orderNo || order.id)}</a>`;
   let customerKind = '', customerKinds = new Map(), customerOwners = new Map();
   const KIND_TAG = { new: '<em class="ps-kind new">新客</em>', old: '<em class="ps-kind old">老客</em>' };
@@ -667,7 +680,15 @@
       <td>${canSeeBusiness(order.owner) ? `<button type="button" class="link ps-order-edit" data-change-order-class="${esc(order.id)}">改分类</button>` : '—'}</td>
     </tr>`).join('') || '<tr><td colspan="7">所选区间没有该类别的成交订单</td></tr>';
   }
+  function orderQuoteFunnel(quotes, deals, repeat, p) {
+    return quoteFunnel({
+      quotes, deals, orders: allOrders().filter(order=>!window.FTWOrderWorkflow.isCancelled(order)),
+      customerOf: repeat.customerOf, first: repeat.first, quoteDate: quote=>window.CRMPrototype.day(quote.createdAt),
+      inPeriod: date=>inPeriod(date,p)
+    });
+  }
   function renderOrdersAnalysis(deals, p, comparison, prefs) {
+    syncOrderFilters();
     const quotes = window.getAllQuotations?.() || [];
     const sourceQuote = quotationLookup(quotes);
     const cur = aggregateOrders(deals, p, sourceQuote);
@@ -678,11 +699,7 @@
     renderOrderRows();
     renderCustomerMix(cur, mixNow, mixBefore, !p.from && !p.to);
     const rep = repeatOrders(deals, p), repBefore = comparison ? repeatOrders(deals, comparison) : null;
-    const funnel = quoteFunnel({
-      quotes, deals, orders:allOrders().filter(order=>!window.FTWOrderWorkflow.isCancelled(order)),
-      customerOf:rep.customerOf, first:rep.first, quoteDate:quote=>window.CRMPrototype.day(quote.createdAt),
-      inPeriod:date=>inPeriod(date,p)
-    });
+    const funnel = orderQuoteFunnel(quotes,deals,rep,p);
     renderRepeat(rep,cur.orderCount,funnel);
     const months = [...cur.monthOrders].sort(([x], [y]) => x.localeCompare(y)).slice(-12), bestMonth = months.reduce((x, y) => !x || y[1] > x[1] ? y : x, null);
     $('#psOrderVolume').innerHTML = kpi('order', '成交订单', cur.orderCount + '<small> 单</small>', delta(cur.orderCount, before?.orderCount), [
@@ -715,7 +732,7 @@
     } else setInsight('#psTrendInsight', '');
     const byAmount = prefs.shareBasis === 'amount';
     const shares = shareData(cur.cats, before?.cats, byAmount ? cur.total : cur.orderCount,
-      byAmount ? before?.total : before?.orderCount, ORDER_GROUPS, byAmount ? 'amount' : 'count');
+      byAmount ? before?.total : before?.orderCount, orderPalette(), byAmount ? 'amount' : 'count');
     renderShares('orders', shares, prefs.shareStyle, byAmount ? '该区间没有可折合的订单金额' : '该区间没有成交订单', byAmount ? v => '¥' + wan(v) : v => v + ' 单', byAmount ? '订单成交额' : '成交订单');
     setInsight('#psOrderShareInsight', shareInsight(shares, byAmount ? '金额' : '订单'));
     const uncategorized = shares.find(row => row.name === ORDER_PENDING)?.now;
@@ -1027,6 +1044,182 @@
     e.preventDefault();
     row.click();
   });
+  const reportFormat = window.FTWAnalysisPDF;
+  const reportMoney = reportFormat.money;
+  const reportPct = reportFormat.pct;
+
+  function productReport(deals, p, comparison) {
+    const category = state.cat, cur = aggregate(deals, p, category);
+    const before = comparison ? aggregate(deals, comparison, category) : null;
+    const buckets = data => category
+      ? [...(data?.cats[0]?.subcategories.values() || [])].map(row => ({...row, cat:row.name})).sort((a,b)=>b.amount-a.amount)
+      : data?.cats || [];
+    const current = buckets(cur), old = new Map(buckets(before).map(row=>[row.cat,row]));
+    const allCats = [...new Set([...current.map(row=>row.cat),...old.keys()])];
+    const byName = new Map(current.map(row=>[row.cat,row]));
+    const saleRanks = productRanks(current.filter(row=>row.cat!==UNKNOWN && row.cat!==NO_DETAIL));
+    const rankings = allCats.map(name => {
+      const row = byName.get(name), previous = old.get(name), amount = row?.amount || 0;
+      return [name,rankLabel(saleRanks.get(name)),row?.orders.size || 0,reportMoney(amount),reportPct(amount,cur.total),
+        before ? reportMoney(previous?.amount || 0) : '—',
+        before ? reportMoney(amount-(previous?.amount || 0)) : '—'];
+    });
+    const orderLines = [];
+    for (const {order,date} of deals) {
+      if (!inPeriod(date,p)) continue;
+      const {hasItems,lines} = transactionLines(order);
+      const currency = String(order.currency || 'USD').trim().toUpperCase();
+      for (const line of lines) {
+        if (category && line.categoryGroup !== category) continue;
+        const amount = line.sub == null ? null : orderCny(order,line.sub);
+        orderLines.push({order,date,hasItems,line,currency,amount});
+      }
+    }
+    orderLines.sort((a,b)=>b.date.localeCompare(a.date));
+    const monthly = [...cur.monthGroup].sort(([a],[b])=>a.localeCompare(b));
+    const pending = orderLines.filter(({line})=>line.categoryGroup===UNKNOWN);
+    return {
+      filters: [category ? '产品大类 '+category : '全部产品大类'],
+      notes: ['产品成交额按订单产品行统计，运费及杂费单独列示。无产品明细的订单按现有分析口径归入待归类。',
+        '汇总沿用工作台折算口径。明细的原币金额或折算缺失时标为待核对。涉及订单可能跨多个类别。'],
+      sections: [
+        {title:'指标概览', columns:['指标','本期','对照区间'], rows:[
+          ['产品成交额（CNY）',reportMoney(cur.total),before?reportMoney(before.total):'—'],
+          ['涉及成交订单',cur.orderCount,before?.orderCount],
+          ['待归类产品行',cur.pending.length,before?.pending.length],
+          ['订单未登记产品明细',cur.noDetail,before?.noDetail],
+          ['缺少可用折算的订单',cur.unconverted,before?.unconverted],
+          ['运费及杂费（CNY）',reportMoney(cur.fees),before?reportMoney(before.fees):'—']
+        ]},
+        {title:category?'细分类排行与占比':'产品大类排行与占比',
+          bars:{label:'本期金额前 8 类 · CNY',rows:current.slice(0,8).map(row=>[row.cat,row.amount,reportMoney(row.amount)])},
+          columns:['类型','排名分档','本期订单数','本期金额（CNY）','本期占比','对照金额（CNY）','金额变化（CNY）'],rows:rankings},
+        {title:'月度产品成交额',note:'列出筛选范围内所有出现的月份和分类。无日期记录无法分月。',
+          columns:['月份',category?'细分类':'产品大类','成交额（CNY）'],
+          rows:monthly.flatMap(([month,values])=>Object.entries(values).sort((a,b)=>b[1]-a[1]).map(([name,value])=>[month,name,reportMoney(value)]))},
+        {title:'细分类与单品汇总',columns:['大类','细分类','单品','数量','单位','涉及订单','金额（CNY）'],
+          rows:cur.cats.flatMap(group=>[...group.subcategories.values()].sort((a,b)=>b.amount-a.amount)
+            .flatMap(sub=>[...sub.items.values()].sort((a,b)=>b.amount-a.amount)
+              .map(item=>[group.cat,sub.name,item.name,item.qty,item.unit||'—',item.orders.size,reportMoney(item.amount)])))},
+        {title:'待归类产品明细 · '+pending.length+' 行',columns:['订单号','客户','下单日期','产品','归类情况','金额（CNY）'],
+          rows:pending.map(({order,date,line,hasItems,amount})=>[order.orderNo||order.id,order.clientName,date,line.name,
+            !hasItems?'订单未登记产品明细':line.productId?'产品档案分类待完善':'未关联产品档案',reportMoney(amount)])},
+        {title:'成交产品与费用明细 · '+orderLines.length+' 行',
+          columns:['订单号','客户','下单日期','产品 / 费用','大类','细分类','数量 / 单位','原币小计','折合 CNY'],
+          rows:orderLines.map(({order,date,line,currency,amount,hasItems})=>[order.orderNo||order.id,order.clientName,date,line.name,line.categoryGroup,
+            line.subcategory||'—',hasItems?[line.qty,line.unit].filter(x=>x!=='').join(' '):'—',
+            line.sub==null?'待核对':reportMoney(line.sub)+' '+currency,reportMoney(amount)])}
+      ]
+    };
+  }
+
+  function orderReport(deals, p, comparison) {
+    const quotes = window.getAllQuotations?.() || [], source = quotationLookup(quotes);
+    const cur = aggregateOrders(deals,p,source), before = comparison ? aggregateOrders(deals,comparison,source) : null;
+    const mix = customerMix(deals,p), oldMix = comparison ? customerMix(deals,comparison).mix : null;
+    const oldCats = new Map(before?.cats.map(row=>[row.cat,row]));
+    const repeat = repeatOrders(deals,p), previousRepeat = comparison ? repeatOrders(deals,comparison) : null;
+    const funnel = orderQuoteFunnel(quotes,deals,repeat,p);
+    const names = {new:'新客户',old:'老客户',unknown:'未识别'};
+    const gaps = repeat.custRows.reduce((n,c)=>n+c.gapCount,0);
+    const monthRows = new Map([...cur.monthOrders].map(([month,count])=>[month,{count,amount:0}]));
+    for (const {order,date,raw} of cur.rows) {
+      const month = monthRows.get(date.slice(0,7));
+      if (month) month.amount += orderCny(order,raw) || 0;
+    }
+    return {
+      notes: ['成交订单按工作台现有口径统计。订单分类以订单记录为准，未填写时沿用来源报价分类。',
+        '新老客户按首次成交日期区分。复购为客户第 2 笔及以后的成交订单。',
+        '订单与客户明细涵盖本统计区间，包含折叠卡片及全部活跃客户。金额缺失或汇率待核对的订单保留在明细。'],
+      sections: [
+        {title:'指标概览',columns:['指标','本期','对照区间'],rows:[
+          ['成交订单',cur.orderCount,before?.orderCount],
+          ['成交额（CNY）',cur.orderCount && cur.orderCount===cur.unconverted?'待核对':reportMoney(cur.total),
+            before ? (before.orderCount && before.orderCount===before.unconverted?'待核对':reportMoney(before.total)) : '—'],
+          ['单笔最大（CNY）',cur.orderCount===cur.unconverted?'—':reportMoney(cur.biggest),'—'],
+          ['平均单值（CNY）',cur.orderCount && cur.orderCount!==cur.unconverted?reportMoney(cur.total/cur.orderCount):'—','—'],
+          ['待归类订单',cur.pending,before?.pending],['金额或汇率待核对',cur.unconverted,before?.unconverted],
+          ['复购订单占比',reportPct(repeat.rows.length,cur.orderCount),before?reportPct(previousRepeat.rows.length,before.orderCount):'—']
+        ]},
+        {title:'订单类别与占比',
+          bars:{label:'各类别成交订单数',rows:cur.cats.filter(row=>row.count).map(row=>[row.cat,row.count])},
+          columns:['类别','本期订单数','订单占比','成交额（CNY）','金额占比','对照订单数','对照金额（CNY）'],
+          rows:[...new Set([...cur.cats.map(row=>row.cat),...oldCats.keys()])].map(name=>{
+            const row=cur.cats.find(item=>item.cat===name), old=oldCats.get(name);
+            return [name,row?.count||0,reportPct(row?.count||0,cur.orderCount),reportMoney(row?.amount||0),
+              reportPct(row?.amount||0,cur.total),before?(old?.count||0):'—',before?reportMoney(old?.amount||0):'—'];
+          })},
+        {title:'月度成交订单',columns:['月份','成交订单','成交额（CNY）'],rows:[...monthRows].sort(([a],[b])=>a.localeCompare(b))
+          .map(([month,row])=>[month,row.count,reportMoney(row.amount)])},
+        {title:'新老客户构成',columns:['客户类型','客户数','成交订单','成交额（CNY）','对照客户数','对照订单数'],
+          rows:Object.entries(mix.mix).map(([key,row])=>[names[key],key==='unknown'?'—':row.customers.size,row.orders,reportMoney(row.amount),
+            oldMix&&key!=='unknown'?oldMix[key].customers.size:'—',oldMix?.[key].orders])},
+        {title:'各类别新老客户',columns:['订单类别','新客数','新客订单','老客数','老客订单','未识别订单'],
+          rows:cur.cats.filter(row=>row.count).map(row=>{
+            const groups={new:new Set(),old:new Set()}, counts={new:0,old:0,unknown:0};
+            for (const {order,category} of cur.rows) if(category===row.cat) {
+              const key=mix.kinds.get(order.id)||'unknown';
+              counts[key]++;
+              if (groups[key]) groups[key].add(mix.owners.get(order.id));
+            }
+            return [row.cat,groups.new.size,counts.new,groups.old.size,counts.old,counts.unknown];
+          })},
+        {title:'复购与报价转化',
+          note:'报价按创建日期筛选，同报价单号计一次。通过可对应的非取消订单确认转化。调整次数为版本号减 1。首单后转化只统计客户首次成交日之后创建的报价。',
+          columns:['指标','结果'],rows:[
+          ['复购订单',repeat.rows.length],['复购客户',repeat.count],['活跃客户',repeat.custRows.length],
+          ['复购客户率',reportPct(repeat.count,repeat.custRows.length)],
+          ['平均复购间隔',gaps?Math.round(repeat.custRows.reduce((n,c)=>n+(c.avgGap||0)*c.gapCount,0)/gaps)+' 天':'—'],
+          ['复购客户人均复购订单',repeat.count?(repeat.rows.length/repeat.count).toFixed(1):'—'],
+          ['复购订单金额（CNY）',repeat.rows.length && repeat.rows.length===repeat.unconverted?'待核对':reportMoney(repeat.total)],
+          ['复购订单金额或汇率待核对',repeat.unconverted],['客户或日期无法确认的订单',repeat.unknown],
+          ['报价单数',funnel.count],['已成交报价数',funnel.converted],['报价转化率',percent(funnel.converted,funnel.count)],
+          ['平均调整次数',meanEdits(funnel.averageEdits)],['首单后转化率',percent(funnel.postConverted,funnel.postFirst)],
+          ['成交订单中可对应报价',funnel.matched+' / '+cur.orderCount]
+        ]},
+        {title:'客户复购明细 · '+repeat.custRows.length+' 位',
+          columns:['客户','区间订单','复购订单','报价单','报价转化率','首单后转化率','成交订单平均调整','平均复购间隔','最近下单','金额（CNY）'],
+          rows:repeat.custRows.map(row=>{
+            const q=funnel.customers.get(row.customer), edits=funnel.dealEdits.get(row.customer);
+            return [row.name,row.periodOrders,row.repeatOrders,q?.count,percent(q?.converted,q?.count),
+              percent(q?.postConverted,q?.postFirst),meanEdits(edits?edits.sum/edits.count:null),
+              row.avgGap==null?'—':Math.round(row.avgGap)+' 天',row.lastDate,reportMoney(row.amount)];
+          })},
+        {title:'复购订单明细 · '+repeat.rows.length+' 单',columns:['订单号','客户','下单日期','首单日期','原币金额','折合 CNY'],
+          rows:repeat.rows.map(({order,name,date,firstDate,amount,currency})=>[order.orderNo||order.id,name,date,firstDate,
+            amount==null?'待核对':reportMoney(amount)+' '+currency,reportMoney(orderCny(order,amount))])},
+        {title:'报价调整超过 1 次的订单 · '+funnel.adjustments.length+' 单',
+          columns:['订单号','客户','下单日期','报价单号','版本','调整次数','订单金额'],
+          rows:funnel.adjustments.map(({order,quote,date,version,edits})=>[order.orderNo||order.id,order.clientName||quote.clientName,
+            date,quote.quoteNo,'V'+version,edits,amountOf(order.amount)==null?'待核对':reportMoney(order.amount)+' '+(order.currency||'USD')])},
+        {title:'成交订单明细 · '+cur.rows.length+' 单',
+          columns:['订单号','客户','下单日期','客户类型','订单类别','归类依据','原币金额','折合 CNY'],
+          rows:cur.rows.map(({order,date,category,source,raw,currency})=>[order.orderNo||order.id,order.clientName,date,
+            names[mix.kinds.get(order.id)],category,source,raw==null?'待核对':reportMoney(raw)+' '+currency,reportMoney(orderCny(order,raw))])}
+      ]
+    };
+  }
+
+  function analysisReport() {
+    const orderMode = state.mode === 'orders';
+    const owner = currentUser?.id;
+    const status = dashStatus(orderMode ? ['core','quotes'] : ['core']);
+    if (!owner || window.__crmCoreDataOwner !== owner || status === 'error'
+        || (orderMode ? window.__crmQuoteDataOwner !== owner : catalog.owner !== owner || catalog.status !== 'ready')) {
+      toast('分析数据尚未就绪，请重新加载后导出');
+      return;
+    }
+    const p = period(), comparison = previous(p);
+    const deals = allOrders().filter(window.FTWOrderWorkflow.isDeal).map(order=>({order,date:dateOf(order)}));
+    const report = orderMode ? orderReport(deals,p,comparison) : productReport(deals,p,comparison);
+    return {
+      ...report, title: orderMode ? '订单分析' : '产品分析', landscape: true,
+      filters: [p.from || p.to ? '本期 '+(p.from || '最早')+' 至 '+(p.to || '不限结束日期') : '全部时间',
+        ...(comparison ? ['对照 '+comparison.from+' 至 '+comparison.to] : []), ...(report.filters || [])]
+    };
+  }
+  reportFormat.bind('psExportPdf', analysisReport);
+
   window.loadProdStats = render;
   window.setProdStatsMode = setMode;
   const onViewActivated = window.onViewActivated;

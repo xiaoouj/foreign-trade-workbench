@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>WA Translate 设置</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      width: 380px;
+      font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+      background: #f0f2f5;
+      color: #111b21;
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 14px;
+      border: 1px solid rgba(17, 27, 33, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 2px;
+    }
+    .title {
+      font-size: 15px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #00a884;
+    }
+    .sub {
+      font-size: 11.5px;
+      color: #667781;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #54656f;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(17, 27, 33, 0.14);
+      background: #ffffff;
+      color: #111b21;
+      font: 13px/1.4 inherit;
+      outline: none;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: #00a884;
+    }
+    textarea {
+      resize: vertical;
+      min-height: 54px;
+    }
+    .field-row {
+      display: flex;
+      gap: 6px;
+      align-items: stretch;
+    }
+    .field-row input { flex: 1; min-width: 0; }
+    .btn-mini {
+      flex: 0 0 auto;
+      height: auto;
+      padding: 0 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .hint {
+      font-size: 11px;
+      font-weight: 400;
+      color: #8696a0;
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      flex: 1;
+      height: 34px;
+      border-radius: 999px;
+      font: 13px/1 inherit;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-primary {
+      border: none;
+      background: #00a884;
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: #008f72; }
+    .btn-secondary {
+      border: 1px solid rgba(17, 27, 33, 0.14);
+      background: #ffffff;
+      color: #111b21;
+    }
+    .btn-secondary:hover { background: #e9edef; }
+    .btn-danger {
+      border: 1px solid rgba(198, 40, 40, 0.25);
+      background: #fff5f5;
+      color: #c62828;
+    }
+    .btn-danger:hover { background: #ffebee; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    .status {
+      font-size: 12px;
+      min-height: 18px;
+      color: #008f72;
+      white-space: pre-wrap;
+    }
+    .status.err { color: #c62828; }
+    .mem-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #54656f;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <div class="title"><span class="dot"></span>WA Translate 个人版</div>
+      <span class="sub">直连 API · 零服务器</span>
+    </div>
+
+    <label>
+      服务商预设
+      <select id="preset">
+        <option value="magpie">Magpie 本机网关（推荐 · 自动读取可用模型）</option>
+        <option value="deepseek">DeepSeek 官方 API</option>
+        <option value="custom">自定义接口（OpenAI / 阿里云百炼 / 硅基流动等）</option>
+      </select>
+    </label>
+
+    <label>
+      API 地址（OpenAI 兼容）
+      <input id="apiBaseUrl" type="text" placeholder="http://127.0.0.1:3425/v1 或 https://api.deepseek.com/v1" />
+    </label>
+
+    <label>
+      模型名称
+      <div class="field-row">
+        <input id="model" type="text" list="modelOptions" placeholder="如 auto/deepseek-v4.1-flash" autocomplete="off" />
+        <button id="refreshModelsBtn" class="btn-secondary btn-mini" type="button" title="从当前 API 读取可用模型">刷新</button>
+      </div>
+      <datalist id="modelOptions"></datalist>
+      <span class="hint">留空时会自动使用接口返回的第一个模型。</span>
+    </label>
+
+    <label>
+      API Key（Magpie 本机网关可留空 · 仅保存在本机浏览器）
+      <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
+    </label>
+
+    <label>
+      外贸业务背景（可选，用于让 AI 建议回复更懂你的产品）
+      <textarea id="businessContext" placeholder="例：我做宠物用品外贸，主打陶瓷碗和烘干箱，语气友好专业。"></textarea>
+    </label>
+
+    <div class="btn-row">
+      <button id="saveBtn" class="btn-secondary" type="button">仅保存</button>
+      <button id="testBtn" class="btn-primary" type="button">保存并测试连接</button>
+    </div>
+
+    <div id="status" class="status"></div>
+  </div>
+
+  <div class="card">
+    <div class="mem-row">
+      <span>本地客户记忆</span>
+      <strong id="memCount">0 个会话</strong>
+    </div>
+    <div class="btn-row">
+      <button id="exportMemBtn" class="btn-secondary" type="button">导出记忆备份</button>
+      <button id="clearMemBtn" class="btn-danger" type="button">清空本地记忆</button>
+    </div>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>

@@ -7,24 +7,24 @@
   <link rel="stylesheet" href="styles.css?v=20261009prices1" />
   <!-- 下拉检索增强（select → 可输入检索选项框）：combo.js 全局自动扫描，data-no-combo 可排除 -->
   <link rel="stylesheet" href="combo.css?v=20260831a" />
-  <link rel="stylesheet" href="ui-layout.css?v=20261116dash2" />
+  <link rel="stylesheet" href="ui-layout.css?v=20261203ordereditor1" />
   <link rel="stylesheet" href="calc.css?v=20260923b" />
   <link rel="stylesheet" href="update-notice.css?v=20260921a" />
   <link rel="stylesheet" href="analytics.css?v=20261112perf1" />
-  <link rel="stylesheet" href="crm-ui.css?v=20261015stagesvg1" />
+  <link rel="stylesheet" href="crm-ui.css?v=20261202aiorder1" />
   <link rel="stylesheet" href="audit.css?v=20261130audit1" />
   <link rel="stylesheet" href="catalog.css?v=20261130deletegroups1">
   <link rel="stylesheet" href="inquiry-intake.css?v=20261013mcp1">
   <link rel="stylesheet" href="home.css?v=20261015home1" />
-  <link rel="stylesheet" href="client-workspace.css?v=20261015clients1" />
-  <link rel="stylesheet" href="redesign.css?v=20261116flow1" />
+  <link rel="stylesheet" href="client-workspace.css?v=20261205drawer1" />
+  <link rel="stylesheet" href="redesign.css?v=20261202aifab1" />
 <link rel="stylesheet" href="/dashboard.css?v=20261116dash2">
 <link rel="stylesheet" href="/analytics-redesign.css?v=20261128cv2">
 <link rel="stylesheet" href="/prodstats.css?v=20261130quotefunnel1">
 <link rel="stylesheet" href="/pager-fix.css?v=20261128pg1">
-<link rel="stylesheet" href="/design-shell.css?v=20261116dash2">
+<link rel="stylesheet" href="/design-shell.css?v=20261202aifab1">
 <link rel="stylesheet" href="/crm-prototypes.css?v=20261117crm1">
-<link rel="stylesheet" href="sales-workspace.css?v=20261117align1">
+<link rel="stylesheet" href="sales-workspace.css?v=20261202aifab1">
   <link rel="stylesheet" href="tasks-board.css?v=20261119tasks1">
 </head>
 <body>
@@ -223,7 +223,7 @@
           <input id="globalSearch" placeholder="搜索客户 / 询盘 / 订单…" />
         </div>
         <button class="tb-icon" id="tbRate" title="刷新汇率" aria-label="刷新汇率"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>
-        <button class="flow-ai-toggle btn-ghost" id="flowAIToggle" aria-controls="flowAssistant" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg><span>AI 助手</span></button>
+        <button type="button" class="flow-ai-context btn-ghost" id="flowAIContext" aria-label="AI 识别" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 3 2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg><span></span></button>
         <button class="tb-bell" id="tbBell" title="提醒中心"><span class="bell-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 9a6 6 0 0 1 12 0c0 6 3 7 3 7H3s3-1 3-7M10 20h4"/></svg></span><span id="bellBadge" class="bell-badge hidden">0</span></button>
         <div class="tb-avatar" id="tbAvatar" title="账户">A</div>
       </div>
@@ -357,10 +357,10 @@
       <button role="tab" data-v="mine" aria-selected="false">我负责的</button>
       <button role="tab" data-v="star" aria-selected="false">星标</button>
     </div>
-    <label class="q" id="clp-qWrap"><span class="sr">搜索客户</span><svg class="i"><use href="#crmi-search"/></svg><input id="clientSearch" placeholder="公司、联系人、国家、产品…" autocomplete="off"><button class="clr" type="button" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label>
+    <label class="q" id="clp-qWrap"><span class="sr">搜索客户</span><svg class="i"><use href="#crmi-search"/></svg><input id="clientSearch" placeholder="公司、联系人、邮箱、国家、产品…" autocomplete="off"><button class="clr" type="button" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label>
     <div class="sel"><label class="sr" for="clp-fOwner">负责人</label><select data-no-combo id="clp-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div>
     <div class="fmore" id="clp-fmore">
-      <button class="btn" id="clp-fmoreBtn" aria-haspopup="true" aria-expanded="false" aria-controls="clp-fpanel">更多筛选</button>
+      <button class="btn" id="clp-fmoreBtn" aria-expanded="false" aria-controls="clp-fpanel">更多筛选</button>
     </div>
     <button class="btn btn-ghost reset" id="clp-reset">重置</button>
     <span class="count" id="clp-count"></span>
@@ -396,13 +396,50 @@
 <div class="dr-bg" id="clp-drBg"></div>
 <aside class="drawer" id="clp-drawer" role="dialog" aria-modal="true" aria-labelledby="clp-drTitle" aria-hidden="true"></aside>
 
-<div class="fpanel" id="clp-fpanel">
-  <div class="frow"><label for="clp-fPh">客户阶段</label><div class="sel"><select data-no-combo id="clp-fPh"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
-  <div class="frow"><label for="clp-fLv">级别</label><div class="sel"><select data-no-combo id="clp-fLv"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
-  <div class="frow"><label for="clp-fK">国家</label><div class="sel"><select data-no-combo id="clp-fK"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
-  <div class="frow"><label for="clp-fSrc">来源</label><div class="sel"><select data-no-combo id="clp-fSrc"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
-  <div class="ph"><span id="clp-fmoreInfo">未使用更多筛选</span><button type="button" data-more-reset>清空</button></div>
-</div>
+<form class="fpanel" id="clp-fpanel" aria-label="客户更多筛选">
+  <div class="client-filter-content">
+    <fieldset>
+      <legend>客户档案</legend>
+      <div class="client-filter-grid">
+        <div class="frow"><label for="clp-fPh">客户阶段</label><div class="sel"><select data-no-combo id="clp-fPh" name="ph"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+        <div class="frow"><label for="clp-fLv">客户级别</label><div class="sel"><select data-no-combo id="clp-fLv" name="lv"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+        <div class="frow"><label for="clp-fK">国家</label><div class="sel"><select data-no-combo id="clp-fK" name="k"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+        <div class="frow"><label for="clp-fSrc">客户来源</label><div class="sel"><select data-no-combo id="clp-fSrc" name="src"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+        <div class="frow"><label for="clp-fEmail">邮箱</label><div class="sel"><select data-no-combo id="clp-fEmail" name="email"><option value="">不限邮箱</option><option value="filled">已填写</option><option value="empty">未填写</option></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>订单与复购</legend>
+      <div class="client-filter-grid">
+        <div class="frow"><label for="clp-fYear">成交年份</label><div class="sel"><select data-no-combo id="clp-fYear" name="year"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+        <div class="frow"><label for="clp-fYearStatus">当年成交状态</label><div class="sel"><select data-no-combo id="clp-fYearStatus" name="yearStatus"><option value="has">有成交</option><option value="none">无成交</option><option value="pending">金额待核对</option></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+        <div class="client-filter-wide client-filter-range" aria-describedby="clp-fAmountHint" role="group" aria-labelledby="clp-fAmountLabel">
+          <span id="clp-fAmountLabel">当年成交额（人民币）</span>
+          <div class="client-filter-grid">
+            <input type="number" name="minAmount" min="0" step="0.01" inputmode="decimal" aria-label="最低成交额" placeholder="最低金额">
+            <input type="number" name="maxAmount" min="0" step="0.01" inputmode="decimal" aria-label="最高成交额" placeholder="最高金额">
+          </div>
+          <small id="clp-fAmountHint">金额区间仅匹配可完整折算的客户。</small>
+        </div>
+        <div class="client-filter-wide client-filter-range" role="group" aria-labelledby="clp-fFirstLabel">
+          <span id="clp-fFirstLabel">第一次下单时间</span>
+          <div class="client-filter-grid">
+            <label class="frow">开始日期<input type="date" name="firstFrom"></label>
+            <label class="frow">结束日期<input type="date" name="firstTo"></label>
+          </div>
+        </div>
+        <div class="frow"><label for="clp-fRepeat">半年复购状态</label><div class="sel"><select data-no-combo id="clp-fRepeat" name="repeat"><option value="">不限复购状态</option><option value="是">已复购</option><option value="否">未复购</option><option>观察中</option><option>未成交</option><option>日期待核对</option></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+      </div>
+    </fieldset>
+  </div>
+
+  <div class="client-filter-actions">
+    <span id="clp-fmoreInfo" aria-live="polite">未使用更多筛选</span>
+    <button type="button" class="btn btn-ghost" data-more-reset>清空</button>
+    <button type="submit" class="btn btn-pri">应用筛选</button>
+  </div>
+</form>
 
 </div>
     </section>
@@ -424,7 +461,7 @@
       <a href="#/prodstats" id="psProductsLink" aria-current="page">产品分析</a>
       <a href="#/orderstats" id="psOrdersLink">订单分析</a>
     </nav>
-    <button class="btn" type="button" id="psCustomize">自定义卡片</button>
+    <div class="ps-chart-controls"><button class="btn" type="button" id="psExportPdf">导出 PDF</button><button class="btn" type="button" id="psCustomize">自定义卡片</button></div>
   </div>
   <form class="ps-custom" id="psCustom" novalidate hidden>
     <label>开始 <input type="date" id="psFrom" aria-describedby="psDateError"></label>
@@ -551,7 +588,7 @@
   <div class="head">
     <div><h2>询盘分析</h2><p>按收到询盘日期统计可见询盘 · 所有图表随筛选同步，点击图中任意一项即可筛选</p></div>
     <div class="r">
-      <button class="btn" id="isbExport">导出当前筛选</button>
+      <button class="btn" type="button" id="isbExportPdf">导出 PDF</button><button class="btn" id="isbExport">导出 CSV</button>
     </div>
   </div>
 
@@ -626,7 +663,7 @@
     <section id="view-quotations" class="view">
 <div class="crm-prototype sales-prototype" id="live-sales-quotes">
 
-<div class="head"><div><div class="eyebrow">Quotations</div><h2>报价管理</h2><p id="qsw-headSub"></p></div><div class="r"><button class="btn" id="qsw-exportBtn"></button><div class="menu-w"><button class="btn" id="qsw-moreBtn" aria-expanded="false" aria-controls="qsw-moreMenu"></button><div class="menu" id="qsw-moreMenu" role="menu"><button role="menuitem" data-action="columns">列设置</button><button role="menuitem" data-action="export">导出当前筛选 <small>CSV</small></button><button role="menuitem" data-action="ai">AI 识别报价单</button><button role="menuitem" data-action="batch-edit">批量编辑</button></div></div><button class="btn btn-pri" id="qsw-addBtn"></button></div></div>
+<div class="head"><div><div class="eyebrow">Quotations</div><h2>报价管理</h2><p id="qsw-headSub"></p></div><div class="r"><button class="btn" id="qsw-exportBtn" aria-label="导出当前筛选为 CSV"></button><div class="menu-w"><button class="btn" id="qsw-moreBtn" aria-label="更多操作" aria-expanded="false" aria-controls="qsw-moreMenu"></button><div class="menu" id="qsw-moreMenu" role="menu"><button role="menuitem" data-action="columns">列设置</button><button role="menuitem" data-action="export">导出当前筛选 <small>CSV</small></button><button role="menuitem" data-action="batch-edit">批量编辑</button></div></div><button class="btn btn-pri" id="qsw-addBtn"></button></div></div>
 <section class="card kpis sales-kpis" id="qsw-kpis" aria-label="概况，点击可筛选"></section><section class="funnel" id="qsw-funnel" aria-label="按业务阶段筛选"></section><div class="attention-row" id="qsw-attention"></div>
 <div class="fbar" id="qsw-fbar"><label class="q" id="qsw-qWrap"><span class="sr">搜索</span><svg class="i"><use href="#crmi-search"/></svg><input id="qsw-q" placeholder="单号、客户、项目…" autocomplete="off"><button class="clr" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="qsw-fOwner">负责人</label><select data-no-combo id="qsw-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="qsw-fCur">币种</label><select data-no-combo id="qsw-fCur"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="fmore" id="qsw-fmore"><button class="btn" id="qsw-fmoreBtn" aria-expanded="false" aria-controls="qsw-fpanel">更多筛选</button></div><button class="btn btn-ghost reset" id="qsw-reset">重置</button><span class="count" id="qsw-count"></span></div>
 <section class="card lst slst"><div class="card-h"><h2 id="qsw-lstTitle">报价管理列表</h2><span class="sub" id="qsw-lstSub"></span><div class="r"><div class="sel"><label class="sr" for="qsw-sortSel">排序</label><select data-no-combo id="qsw-sortSel"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="seg sm" id="qsw-viewSeg" aria-label="显示方式"><button data-view="table" aria-pressed="true" aria-label="表格"></button><button data-view="card" aria-pressed="false" aria-label="卡片"></button></div></div></div><div id="qsw-body"></div><div class="pager" id="qsw-pager"></div></section>
@@ -655,7 +692,7 @@
     <section id="view-orders" class="view">
 <div class="crm-prototype sales-prototype" id="live-sales-orders">
 
-<div class="head"><div><div class="eyebrow">Orders</div><h2>订单数据</h2><p id="osw-headSub"></p></div><div class="r"><button class="btn" id="osw-exportBtn"></button><div class="menu-w"><button class="btn" id="osw-moreBtn" aria-expanded="false" aria-controls="osw-moreMenu"></button><div class="menu" id="osw-moreMenu" role="menu"><button role="menuitem" data-action="batch-edit">批量编辑</button><button role="menuitem" data-action="batch-delete">批量删除</button><button role="menuitem" data-action="columns">列设置</button><button role="menuitem" data-action="export">导出当前筛选 <small>CSV</small></button><button role="menuitem" data-action="ai">AI 识别订单</button></div></div><button class="btn btn-pri" id="osw-addBtn"></button></div></div>
+<div class="head"><div><div class="eyebrow">Orders</div><h2>订单数据</h2><p id="osw-headSub"></p></div><div class="r"><button class="btn" id="osw-exportBtn" aria-label="导出当前筛选为 CSV"></button><div class="menu-w"><button class="btn" id="osw-moreBtn" aria-label="更多操作" aria-expanded="false" aria-controls="osw-moreMenu"></button><div class="menu" id="osw-moreMenu" role="menu"><button role="menuitem" data-action="batch-edit">批量编辑</button><button role="menuitem" data-action="batch-delete">批量删除</button><button role="menuitem" data-action="columns">列设置</button><button role="menuitem" data-action="export">导出当前筛选 <small>CSV</small></button></div></div><button class="btn btn-pri" id="osw-addBtn"></button></div></div>
 <section class="card kpis sales-kpis" id="osw-kpis" aria-label="概况，点击可筛选"></section><section class="funnel" id="osw-funnel" aria-label="按业务阶段筛选"></section><div class="attention-row" id="osw-attention"></div>
 <div class="fbar" id="osw-fbar"><label class="q" id="osw-qWrap"><span class="sr">搜索</span><svg class="i"><use href="#crmi-search"/></svg><input id="osw-q" placeholder="单号、客户、项目…" autocomplete="off"><button class="clr" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="osw-fOwner">负责人</label><select data-no-combo id="osw-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="osw-fCur">币种</label><select data-no-combo id="osw-fCur"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="fmore" id="osw-fmore"><button class="btn" id="osw-fmoreBtn" aria-expanded="false" aria-controls="osw-fpanel">更多筛选</button></div><button class="btn btn-ghost reset" id="osw-reset">重置</button><span class="count" id="osw-count"></span></div>
 <section class="card lst slst"><div class="card-h"><h2 id="osw-lstTitle">订单数据列表</h2><span class="sub" id="osw-lstSub"></span><div class="r"><div class="sel"><label class="sr" for="osw-sortSel">排序</label><select data-no-combo id="osw-sortSel"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="seg sm" id="osw-viewSeg" aria-label="显示方式"><button data-view="table" aria-pressed="true" aria-label="表格"></button><button data-view="card" aria-pressed="false" aria-label="卡片"></button></div></div></div><div id="osw-body"></div><div class="pager" id="osw-pager"></div></section>
@@ -795,7 +832,6 @@
       </div>
       <button class="btn subtab" data-crm-action="异常登记" id="eqp-anomBtn" data-subtab="exception">异常登记 <span class="n" id="inqExceptionCount">0</span></button>
       <button class="btn subtab" data-crm-action="草稿箱" id="eqp-draftBtn" data-subtab="draft">草稿箱 <span class="n g" id="inqDraftCount">0</span></button>
-      <button class="btn" data-crm-action="AI 智能登记" id="aiRegisterBtn">AI 智能登记</button>
       <button class="btn btn-pri" data-crm-action="新增询盘" id="inqAdd">新增询盘</button>
     </div>
   </div>
@@ -899,6 +935,7 @@
       <label>基准月份 <input class="in in-num" type="month" id="perfDate" value="2026-11"></label>
       <label>目标视角 <select data-no-combo class="in" id="perfOwner"><option value="">公司总目标</option></select></label>
       <label>大单门槛 <input class="in in-num thr" type="number" id="perfLarge" min="0" step="10000" value="100000" aria-describedby="performance-thrU"><span id="performance-thrU">CNY</span></label>
+      <button type="button" class="btn" id="perfExportPdf">导出 PDF</button>
       <button class="btn" id="perfEditTarget"><svg class="i"><use href="#i-gear"/></svg>设置全年目标</button>
     </div>
   </div>
@@ -1248,7 +1285,6 @@
         <button class="subtab" data-ctab="records">📋 沟通记录</button>
         <button class="subtab" data-ctab="templates">💬 快捷话术</button>
         <button class="subtab" data-ctab="chatlog">💭 聊天记录</button>
-        <button class="subtab" data-ctab="mail">📧 邮件中心</button>
       </div>
       <div id="sub-timeline" class="subview active">
         <div class="level-filter" id="timelineFilter">
@@ -1284,39 +1320,6 @@
         </div>
       </div>
       <div id="chatLogList" class="email-list"></div>
-    </section>
-
-    <!-- ============ 邮件中心 ============ -->
-    <section id="view-mail" class="view">
-      <div class="panel-head row">
-        <h2>邮件中心</h2>
-        <div class="row-right">
-          <button id="mailTabInbox" class="subt active">📥 收件箱</button>
-          <button id="mailTabSent" class="subt">📤 已发送</button>
-          <button id="mailTabCompose" class="subt">✏️ 撰写</button>
-        </div>
-      </div>
-      <div id="mailInbox" class="subview">
-        <div id="mailInboxList" class="mail-list"><div class="empty">加载中…</div></div>
-        <div id="mailDetail" class="mail-detail hidden">
-          <div id="mailDetailHead"></div>
-          <div id="mailDetailBody"></div>
-          <div class="mail-actions"><button class="btn-mini" id="mailReply">↩ 回复</button><button class="btn-ghost" id="mailDetailBack">← 返回列表</button></div>
-        </div>
-      </div>
-      <div id="mailSent" class="subview hidden">
-        <div id="mailSentList" class="mail-list"><div class="empty">加载中…</div></div>
-      </div>
-      <div id="mailCompose" class="subview hidden">
-        <div class="form-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0 20px">
-          <div class="field"><label>收件人 *</label><input id="mailTo" placeholder="多个用逗号分隔" /></div>
-          <div class="field"><label>抄送</label><input id="mailCc" /></div>
-          <div class="field full"><label>主题</label><input id="mailSubject" /></div>
-          <div class="field full"><label>模板</label><select id="mailTmpl"></select></div>
-          <div class="field full"><label>正文</label><textarea id="mailBody" rows="12"></textarea></div>
-        </div>
-        <div style="padding:0 20px;margin-top:14px"><button id="mailSendBtn" class="btn-primary">📤 发送</button> <span id="mailResult" style="margin-left:10px;font-size:13px"></span></div>
-      </div>
     </section>
 
     <!-- ============ 任务与日历 ============ -->
@@ -1372,6 +1375,10 @@
   </div>
   </div>
 
+  <button type="button" class="flow-ai-fab" id="flowAIToggle" title="AI 助手" aria-label="打开 AI 助手" aria-controls="flowAssistant" aria-expanded="false" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.6-3.4A7.5 7.5 0 0 1 12.5 4"/><path d="m18 2 1.2 3.8L23 7l-3.8 1.2L18 12l-1.2-3.8L13 7l3.8-1.2L18 2Z"/><path d="M10 13h5"/></svg>
+  </button>
+
   <!-- 客户/订单编辑弹窗 -->
   <div id="modal" class="modal">
     <div class="modal-box">
@@ -1426,50 +1433,51 @@
   </aside>
 
   <script src="home.js?v=20261128dates1"></script>
-  <script src="crm-prototype-common.js?v=20261130orderfx1"></script>
-  <script src="client-workspace.js?v=20261130clientorders1"></script>
-  <script src="client-dedup.js?v=20261016dedup1"></script>
-  <script src="order-workflow.js?v=20261119receipt1"></script>
-  <script src="sales-workspace.js?v=20261130orderfx1"></script>
-  <script src="order-analysis.js?v=20261130quotefunnel1"></script>
-  <script src="app.js?v=20261130audit1"></script>
-  <script src="sales-detail.js?v=20261107flow1"></script>
+  <script src="country.js?v=20261205country1"></script>
+  <script src="crm-prototype-common.js?v=20261205drawer1"></script>
+  <script src="client-workspace.js?v=20261205country1"></script>
+  <script src="client-dedup.js?v=20261202aiorder1"></script>
+  <script src="order-workflow.js?v=20261202aiorder1"></script>
+  <script src="sales-workspace.js?v=20261202aiorder1"></script>
+  <script src="order-analysis.js?v=20261202ordercats1"></script>
+  <script src="app.js?v=20261208perf1"></script>
+  <script src="sales-detail.js?v=20261202aiorder1"></script>
   <script src="docs.js?v=20260929sales1"></script>
-  <script src="inquiry-links.js?v=20261117crm1"></script>
+  <script src="inquiry-links.js?v=20261203ordereditor1"></script>
   <script src="quotations.js?v=20261128orderno1"></script>
   <script src="inquiry.js?v=20261117crm1"></script>
   <script src="inquiry-intake.js?v=20261013mcp1"></script>
-  <script src="inquiry-workspace.js?v=20261128pg1"></script>
+  <script src="inquiry-workspace.js?v=20261202aifab1"></script>
   <script src="emails.js?v=20260914sort"></script>
   <script src="product-taxonomy.js?v=20261130deletegroups1"></script>
-  <script src="order-products.js?v=20261130newold2"></script>
-  <script src="products.js?v=20261130deletegroups1"></script>
+  <script src="order-products.js?v=20261202orderfees1"></script>
+  <script src="products.js?v=20261203catalogfast1"></script>
   <script src="catalog-drawer.js?v=20261130catalogcny1"></script>
 <script src="quote-history.js?v=20261008b"></script>
   <script src="ops.js?v=20261130orderfx1"></script>
-  <script src="comms.js?v=20261117crm1"></script>
-  <script src="mail.js?v=20260929refine1"></script>
+  <script src="comms.js?v=20261208perf1"></script>
   <script src="performance-viz.js?v=20261116dash2"></script>
-  <script src="performance.js?v=20261130orderfx1"></script>
-  <script src="ai.js?v=20261130productaifill1"></script>
+  <script src="analysis-pdf.js?v=20261201pdf1"></script>
+  <script src="performance.js?v=20261201pdf1"></script>
+  <script src="ai.js?v=20261208perf1"></script>
   <script src="calc.js?v=20260923b"></script>
-  <script src="settings.js?v=20261116flow1"></script>
-  <script src="audit.js?v=20261130audit1"></script>
+  <script src="settings.js?v=20261202ordercats1"></script>
+  <script src="audit.js?v=20261202ordercats1"></script>
   <script src="tasks.js?v=20261120nav1"></script>
-  <script src="contacts.js?v=20260810g"></script>
+  <script src="contacts.js?v=20261205drawer1"></script>
   <script src="reports.js?v=20260810g"></script>
-  <script src="inqstats.js?v=20261128cv2"></script>
-  <script src="prodstats.js?v=20261130deletegroups1"></script>
+  <script src="inqstats.js?v=20261201pdf1"></script>
+  <script src="prodstats.js?v=20261202ordercats1"></script>
   <script src="chatlog.js?v=20260914sort"></script>
   <script src="wa.js?v=20260914b"></script>
   <script src="reminders.js?v=20260921d"></script>
   <script src="knowledge.js?v=20261008b"></script>
-  <script src="crm-import.js?v=20260827c"></script>
-  <script src="combo.js?v=20260929interaction1"></script>
+  <script src="crm-import.js?v=20261208perf1"></script>
+  <script src="combo.js?v=20261205country1"></script>
   <script src="ui-layout.js?v=20261116dash2"></script>
   <script src="data-status.js?v=20260914a"></script>
   <script src="idle-refresh.js?v=20260921a"></script>
   <script src="update-notice.js?v=20260921d"></script>
-  <script src="redesign.js?v=20261116dash2"></script>
+  <script src="redesign.js?v=20261202aifab1"></script>
 </body>
 </html>

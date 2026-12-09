@@ -3,7 +3,7 @@ const AUDIT_TABLES = {
   clients: '客户资料', orders: '订单数据', quotations: '报价管理', inquiries: '询盘 / 商机',
   shipments: '出货', products: '产品库', emails: '开发信', comms: '沟通', 'comm-templates': '话术',
   suppliers: '供应商', 'supplier-file': '供应商资料', finance: '财务', exceptions: '异常',
-  users: '用户管理', auth: '登录', 'system-notices': '系统通知', 'inquiry-draft': '询盘草稿',
+  users: '用户管理', settings: '系统设置', auth: '登录', 'system-notices': '系统通知', 'inquiry-draft': '询盘草稿',
   'inquiry-mcp-token': '询盘 MCP', 'chat-sync': '会话同步', 'chat-bindings': '会话绑定'
 };
 const AUDIT_ACTIONS = { create: '新增', update: '修改', delete: '删除', login: '登录', denied: '越权拦截', merge: '合并' };

@@ -1,9 +1,32 @@
-// The five choices are shared by the order and quotation forms, lists, and analysis.
+// Built-in and company order categories are shared by forms, lists, and reports.
 (function (root) {
   const productionLine = '整线工程类';
-  const categories = Object.freeze([productionLine, '通用输送设备类', '陶瓷辅机类', '窑炉', '通用配件']);
+  const defaults = Object.freeze([productionLine, '通用输送设备类', '陶瓷辅机类', '窑炉', '通用配件']);
   const pending = '待归类';
-  const normalizeOrderCategory = value => value === '整件工程类' ? productionLine : value;
+  const legacy = '整件工程类';
+  const orderCategoryName = value => typeof value === 'string' ? value.normalize('NFKC').trim().replace(/\s+/g, ' ') : '';
+  const key = value => orderCategoryName(value).toLowerCase();
+  const reserved = new Set([pending, legacy, '__clear__', '全部类别', '全部分类'].map(key));
+  const validCategoryName = value => typeof value === 'string' && !/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(value) &&
+    !!orderCategoryName(value) && Array.from(orderCategoryName(value)).length <= 40 && !reserved.has(key(value));
+  let categories = defaults;
+  const setCustomCategories = names => {
+    const next = [...defaults], used = new Set(defaults.map(key));
+    for (const name of Array.isArray(names) ? names : []) {
+      if (!validCategoryName(name) || used.has(key(name))) continue;
+      next.push(orderCategoryName(name));
+      used.add(key(name));
+    }
+    if (categories.length === next.length && categories.every((name, index) => name === next[index])) return false;
+    categories = Object.freeze(next);
+    return true;
+  };
+  function normalizeOrderCategory(value) {
+    if (typeof value !== 'string') return value;
+    const normalized = key(value);
+    if (normalized === key(legacy)) return productionLine;
+    return categories.find(name => key(name) === normalized) || orderCategoryName(value);
+  }
 
   function quotationLookup(quotations) {
     const byId = new Map(quotations.map(quote => [String(quote.id), quote])), byOrder = new Map();
@@ -115,5 +138,10 @@
     };
   }
 
-  root.FTWOrderAnalysis = Object.freeze({ categories, pending, normalizeOrderCategory, quotationLookup, readOrderCategory, quoteFunnel });
+  root.FTWOrderAnalysis = Object.freeze({
+    get categories() { return categories; },
+    get customCategories() { return categories.slice(defaults.length); },
+    setCustomCategories, validCategoryName, orderCategoryName, pending, normalizeOrderCategory,
+    quotationLookup, readOrderCategory, quoteFunnel
+  });
 })(globalThis);

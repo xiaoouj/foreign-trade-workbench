@@ -6,7 +6,7 @@
  window.renderInqWorkspaceList=window.crmEnquiryRender;
  window.setInqWorkspaceLoadState=function(state){loadState=state;if(draw)draw()};
  document.addEventListener('DOMContentLoaded',function(){
- var CP=window.CRMPrototype,root=document.getElementById('crm-enquiry'),idmap={"fmoreBtn": "eqp-fmoreBtn", "nextD": "eqp-nextD", "bX": "eqp-bX", "moreBtn": "eqp-moreBtn", "drTitle": "eqp-drTitle", "fFl": "eqp-fFl", "viewSeg": "eqp-viewSeg", "stages": "inqStageSummary", "count": "eqp-count", "note": "eqp-note", "fbar": "eqp-fbar", "fpanel": "eqp-fpanel", "drawer": "eqp-drawer", "page": "eqp-page", "sum": "eqp-sum", "addBtn": "inqAdd", "fmoreInfo": "eqp-fmoreInfo", "q": "inqSearch", "reset": "eqp-reset", "qWrap": "eqp-qWrap", "anomBtn": "eqp-anomBtn", "batch": "eqp-batch", "ckAll": "eqp-ckAll", "fSrc": "eqp-fSrc", "board": "eqp-board", "moreMenu": "eqp-moreMenu", "view": "eqp-view", "bN": "eqp-bN", "saveNote": "eqp-saveNote", "headSub": "eqp-headSub", "drX": "eqp-drX", "draftBtn": "eqp-draftBtn", "fOwner": "eqp-fOwner", "fmore": "eqp-fmore", "drBg": "eqp-drBg", "aiBtn": "aiRegisterBtn"};
+ var CP=window.CRMPrototype,root=document.getElementById('crm-enquiry'),idmap={"fmoreBtn": "eqp-fmoreBtn", "nextD": "eqp-nextD", "bX": "eqp-bX", "moreBtn": "eqp-moreBtn", "drTitle": "eqp-drTitle", "fFl": "eqp-fFl", "viewSeg": "eqp-viewSeg", "stages": "inqStageSummary", "count": "eqp-count", "note": "eqp-note", "fbar": "eqp-fbar", "fpanel": "eqp-fpanel", "drawer": "eqp-drawer", "page": "eqp-page", "sum": "eqp-sum", "addBtn": "inqAdd", "fmoreInfo": "eqp-fmoreInfo", "q": "inqSearch", "reset": "eqp-reset", "qWrap": "eqp-qWrap", "anomBtn": "eqp-anomBtn", "batch": "eqp-batch", "ckAll": "eqp-ckAll", "fSrc": "eqp-fSrc", "board": "eqp-board", "moreMenu": "eqp-moreMenu", "view": "eqp-view", "bN": "eqp-bN", "saveNote": "eqp-saveNote", "headSub": "eqp-headSub", "drX": "eqp-drX", "draftBtn": "eqp-draftBtn", "fOwner": "eqp-fOwner", "fmore": "eqp-fmore", "drBg": "eqp-drBg"};
  if(!root)return;
  var esc=CP.h,ic=CP.ic,fmtW=CP.fmtW,pct=CP.pct,ftwToast=function(m){toast(m)},ftwPlace=CP.place;
  function selector(s){return s.replace(/#([a-zA-Z][a-zA-Z0-9_-]*)/g,function(_,id){return '#'+(idmap[id]||id)})}
@@ -46,7 +46,6 @@
   var mq=matchMedia('(max-width:820px)');
 
   $('#moreBtn').insertAdjacentHTML('afterbegin',ic('more'));
-  $('#aiBtn').insertAdjacentHTML('afterbegin',ic('spark'));
   $('#addBtn').insertAdjacentHTML('afterbegin',ic('plus'));
   $('[data-v="board"]',$('#viewSeg')).insertAdjacentHTML('afterbegin',ic('board','width:15px;height:15px;margin-right:6px;vertical-align:-3px'));
   $('[data-v="list"]',$('#viewSeg')).insertAdjacentHTML('afterbegin',ic('rows','width:15px;height:15px;margin-right:6px;vertical-align:-3px'));
@@ -155,7 +154,7 @@
   function closeDr(){dr.classList.remove('open');drBg.classList.remove('open');dr.setAttribute('aria-hidden','true');dr.inert=true;cur=null;delete document.body.dataset.crmDrawerOpen;if(opener&&document.body.contains(opener))opener.focus({preventScroll:true})}
   function act(label,button){
     if(label==='异常登记')return setView('exception');if(label==='草稿箱')return setView('draft');
-    if(['AI 智能登记','新增询盘','AI 设置','MCP 接入'].includes(label))return;
+    if(['新增询盘','AI 设置','MCP 接入'].includes(label))return;
     if(label==='同步关联状态')return reconcileInquiryLinks(button);
     if(label==='导入记录'){openModal('导入询盘记录','<p>先保留来源原文，再核对并登记。</p><button type="button" class="btn-primary" id="crmImportPaste">粘贴邮件 / 聊天原文</button><button type="button" class="btn-ghost" id="crmImportDraft">核对来源草稿</button>',{plain:true,noFooter:true});document.getElementById('crmImportPaste').onclick=()=>openInqModal();document.getElementById('crmImportDraft').onclick=()=>{closeModal();$('#draftBtn').click()};return;}
     var actions={'批量改阶段':'stage','批量分配负责人':'owner','批量删除':'delete'};if(actions[label])return CP.batch('inquiries',actions[label],Object.keys(st.sel),async(ok,failed)=>{ok.forEach(id=>delete st.sel[id]);await loadInquiries().catch(()=>{});render()});

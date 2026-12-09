@@ -4,13 +4,21 @@ function inquiryLinkedRows(inq){const quotes=(window.getAllQuotations?.()||[]).f
 function inquiryLinkSummary(inq){const linked=inquiryLinkedRows(inq);const candidates=(window.getAllQuotations?.()||[]).filter(q=>!q.inquiryId&&inquiryRecordMatches(q,inq)).length;return `<button type="button" class="inq-links-button" data-inq-links="${esc(inq.id)}">${linked.quotes.length||linked.orders.length?`报价 ${linked.quotes.length} · 订单 ${linked.orders.length}`:candidates?`待核对报价 ${candidates}`:'关联报价 / 订单'}</button>`;}
 function inquirySelectorHtml(value,kind='quote'){return `<div class="field full"><label>来源询盘（可选）</label><select name="inquiryId" data-no-combo data-auto-quote="${kind==='quote'}"><option value="">${kind==='quote'?'自动建立对应询盘商机':'未关联来源询盘'}</option></select><small class="muted">${kind==='quote'?'未选择来源时，保存报价会自动建立商机；也可选择已有询盘。':'请选择本次订单的来源询盘。'}订单已确认后才成交。</small></div>`;}
 
-function bindInquirySelector(form,record){
+const orderStagesByInquiry = new Map([
+ ['新询盘','初步接触'],['已报价','方案报价'],['等回复','方案报价'],
+ ['谈判中','商务谈判'],['成交','赢单'],['输单','输单']
+]);
+const orderStageFromInquiry = inquiry => orderStagesByInquiry.get(inquiry?.status) || '赢单';
+
+function bindInquirySelector(form,record,selectedClient,onChange){
  const client=form.querySelector('[name=clientName]'),select=form.querySelector('[name=inquiryId]');if(!client||!select)return;
  let initial=true;
- function refresh(){const previous=initial?(record.inquiryId||''):select.value;initial=false;const customer={clientName:client.value,clientId:clients.find(c=>inquiryCustomerKey(c.company)===inquiryCustomerKey(client.value))?.id};
+ function refresh(){const previous=initial?(record.inquiryId||''):select.value;initial=false;const matched=selectedClient?selectedClient():clients.find(c=>inquiryCustomerKey(c.company)===inquiryCustomerKey(client.value));const customer={clientName:client.value,clientId:matched?.id};
  const rows=(window.getAllInquiries?.()||[]).filter(q=>inquiryRecordMatches(q,customer));select.innerHTML=`<option value="">${select.dataset.autoQuote==='true'?'自动建立对应询盘商机':'未关联来源询盘'}</option>`+rows.map(q=>`<option value="${esc(q.id)}">${esc(q.product||'未填产品')} · ${esc(q.receivedAt||'日期未填')} · ${esc(q.status||'新询盘')} · ${esc(q.ownerName||'')}</option>`).join('');select.value=rows.some(q=>q.id===previous)?previous:'';
+ if(previous!==select.value)onChange?.();
  }
  refresh();client.addEventListener('change',refresh);
+ if(onChange)select.addEventListener('change',onChange);
 }
 async function openInquiryLinks(id){
  const inq=(window.getAllInquiries?.()||[]).find(q=>q.id===id);if(!inq)return toast('询盘已不存在');

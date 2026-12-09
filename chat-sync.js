@@ -4,23 +4,11 @@
  * AI 进度小结提炼、未知客户一键建档及按业务员归属落库。
  */
 import crypto from 'node:crypto';
+import './public/country.js';
+const countryNames = globalThis.FTWCountry;
 
 const BINDINGS_BASE = 'chat-bindings';
 const INQ_STATUSES = new Set(['新询盘', '已报价', '等回复', '谈判中', '成交', '输单', '暂缓', '无效']);
-const COUNTRY_CODE_MAP = {
-  US: '美国', CA: '加拿大', GB: '英国', UK: '英国', DE: '德国', FR: '法国',
-  IT: '意大利', ES: '西班牙', PT: '葡萄牙', NL: '荷兰', BE: '比利时', CH: '瑞士',
-  AT: '奥地利', SE: '瑞典', NO: '挪威', DK: '丹麦', FI: '芬兰', PL: '波兰',
-  CZ: '捷克', RO: '罗马尼亚', GR: '希腊', UA: '乌克兰', RU: '俄罗斯', TR: '土耳其',
-  IL: '以色列', SA: '沙特阿拉伯', AE: '阿联酋', QA: '卡塔尔', KW: '科威特', OM: '阿曼',
-  JO: '约旦', IQ: '伊拉克', IR: '伊朗', EG: '埃及', MA: '摩洛哥', DZ: '阿尔及利亚',
-  ZA: '南非', NG: '尼日利亚', KE: '肯尼亚', GH: '加纳', ET: '埃塞俄比亚', TZ: '坦桑尼亚',
-  IN: '印度', PK: '巴基斯坦', BD: '孟加拉国', LK: '斯里兰卡', ID: '印度尼西亚',
-  MY: '马来西亚', SG: '新加坡', TH: '泰国', VN: '越南', PH: '菲律宾', KH: '柬埔寨',
-  MM: '缅甸', KR: '韩国', JP: '日本', AU: '澳大利亚', NZ: '新西兰', BR: '巴西',
-  MX: '墨西哥', AR: '阿根廷', CL: '智利', CO: '哥伦比亚', PE: '秘鲁', EC: '厄瓜多尔',
-  CN: '中国', HK: '中国香港', TW: '中国台湾',
-};
 
 const normText = (v) => String(v == null ? '' : v).normalize('NFKC').trim().replace(/\s+/g, ' ');
 const normKey = (v) => normText(v).toLowerCase();
@@ -42,10 +30,8 @@ function normalizeEmail(v) {
 }
 
 function normalizeCountry(country, countryCode) {
-  const c = normText(country);
-  if (c) return c;
-  const code = String(countryCode || '').trim().toUpperCase();
-  return COUNTRY_CODE_MAP[code] || code || '';
+  const code = normText(countryCode).toUpperCase();
+  return (countryNames.resolve(country) || countryNames.resolve(code))?.label || normText(country) || code;
 }
 
 function validDateStr(v) {
@@ -137,7 +123,11 @@ function findBindingRecord(bindings, channel, customerId, imInquiryId, phone) {
     if (hit) return hit;
   }
   if (ph.length >= 7) {
-    const hit = bindings.find((b) => b.channel === channel && b.externalType === 'phone' && phoneSuffixMatch(b.externalKey, ph));
+    const hit = bindings.find((b) => b.channel === channel && (
+      (b.externalType === 'phone' && phoneSuffixMatch(b.externalKey, ph)) ||
+      (b.externalType === 'customerId' && /@(?:c\.us|s\.whatsapp\.net)$/i.test(b.externalKey || '') && phoneSuffixMatch(b.externalKey.split('@')[0], ph)) ||
+      (b.meta?.buyerPhone && phoneSuffixMatch(b.meta.buyerPhone, ph))
+    ));
     if (hit) return hit;
   }
   return null;
@@ -236,8 +226,12 @@ function collectSyncedIds(bindings, channel, customerId, imInquiryId, clientId) 
 }
 
 function upsertBinding(bindings, { channel, customerId, imInquiryId, client, owner, ownerName, buyer, messageIds, summary, now, genId }) {
-  const externalType = customerId ? 'customerId' : (imInquiryId ? 'imInquiryId' : (digitsOf(buyer?.phone) ? 'phone' : ''));
-  const externalKey = customerId ? normText(customerId) : (imInquiryId ? normText(imInquiryId) : digitsOf(buyer?.phone));
+  const cid = normText(customerId);
+  const inqId = normText(imInquiryId);
+  const phone = digitsOf(buyer?.phone);
+  const sessionKey = normText(buyer?.sessionKey || buyer?.chatId);
+  const externalType = cid ? 'customerId' : (inqId ? 'imInquiryId' : (phone ? 'phone' : (client?.id ? 'clientId' : '')));
+  const externalKey = cid || inqId || phone || (client?.id ? (sessionKey || `client:${client.id}`) : '');
   if (!externalType || !externalKey) return null;
 
   let b = bindings.find((x) => x.channel === channel && x.externalType === externalType && x.externalKey === externalKey);
@@ -258,6 +252,7 @@ function upsertBinding(bindings, { channel, customerId, imInquiryId, client, own
         buyerName: normText(buyer?.name),
         buyerCompany: normText(buyer?.company),
         buyerEmail: normalizeEmail(buyer?.email),
+        buyerPhone: phone,
       },
       lastSummary: normText(summary).slice(0, 300),
       lastSyncedAt: now,
@@ -270,6 +265,9 @@ function upsertBinding(bindings, { channel, customerId, imInquiryId, client, own
     b.clientName = client.company;
     b.owner = owner;
     b.ownerName = ownerName;
+    if (phone && (!b.meta || !b.meta.buyerPhone)) {
+      b.meta = { ...(b.meta || {}), buyerPhone: phone };
+    }
     if (imInquiryId) {
       const set = new Set([...(Array.isArray(b.imInquiryIds) ? b.imInquiryIds : []), normText(imInquiryId)]);
       b.imInquiryIds = [...set].slice(-50);
@@ -283,6 +281,31 @@ function upsertBinding(bindings, { channel, customerId, imInquiryId, client, own
     b.updatedAt = now;
   }
   return b;
+}
+
+function buildClientRelated(client, inquiries, comms, user, visibleRecords) {
+  if (!client) return { clientInquiries: [], recentComms: [] };
+  const cid = client.id;
+  const cNameKey = normKey(client.company);
+  const clientInquiries = visibleRecords(inquiries, user)
+    .filter((q) => q.clientId === cid || (!q.clientId && cNameKey && normKey(q.clientName) === cNameKey))
+    .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+    .slice(0, 10)
+    .map((q) => ({
+      id: q.id, product: q.product || '', model: q.model || '', status: q.status || '新询盘',
+      expectedAmount: q.expectedAmount ?? null, currency: q.currency || 'USD',
+      receivedAt: q.receivedAt || '', nextFollowAt: q.nextFollowAt || '',
+      owner: q.owner || '', ownerName: q.ownerName || '',
+    }));
+  const recentComms = visibleRecords(comms, user)
+    .filter((cm) => cm.clientId === cid || (!cm.clientId && cNameKey && normKey(cm.clientName) === cNameKey))
+    .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+    .slice(0, 3)
+    .map((cm) => ({
+      id: cm.id, date: cm.date || '', channel: cm.channel || '',
+      summary: cm.summary || '', ownerName: cm.ownerName || '',
+    }));
+  return { clientInquiries, recentComms };
 }
 
 export function createChatSyncRoutes({
@@ -339,30 +362,7 @@ export function createChatSyncRoutes({
       }
       const syncedIds = collectSyncedIds(visBindings, channel, customerId, imInquiryId, match.client?.id);
 
-      let clientInquiries = [];
-      let recentComms = [];
-      if (match.client) {
-        const cid = match.client.id;
-        const cNameKey = normKey(match.client.company);
-        clientInquiries = visibleRecords(inquiries, user)
-          .filter((q) => q.clientId === cid || (!q.clientId && cNameKey && normKey(q.clientName) === cNameKey))
-          .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
-          .slice(0, 10)
-          .map((q) => ({
-            id: q.id, product: q.product || '', model: q.model || '', status: q.status || '新询盘',
-            expectedAmount: q.expectedAmount ?? null, currency: q.currency || 'USD',
-            receivedAt: q.receivedAt || '', nextFollowAt: q.nextFollowAt || '',
-            owner: q.owner || '', ownerName: q.ownerName || '',
-          }));
-        recentComms = visibleRecords(comms, user)
-          .filter((cm) => cm.clientId === cid || (!cm.clientId && cNameKey && normKey(cm.clientName) === cNameKey))
-          .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
-          .slice(0, 3)
-          .map((cm) => ({
-            id: cm.id, date: cm.date || '', channel: cm.channel || '',
-            summary: cm.summary || '', ownerName: cm.ownerName || '',
-          }));
-      }
+      const { clientInquiries, recentComms } = buildClientRelated(match.client, inquiries, comms, user, visibleRecords);
 
       send(res, 200, {
         matched: match.matched,
@@ -389,7 +389,9 @@ export function createChatSyncRoutes({
       const clientId = normText(input.clientId);
       if (!clientId) throw safeErr('请选择要关联的客户');
 
-      const clients = await read('clients');
+      const [clients, bindings, inquiries, comms] = await Promise.all([
+        read('clients'), read(BINDINGS_BASE), read('inquiries'), read('comms'),
+      ]);
       const idx = clients.findIndex((c) => c.id === clientId);
       if (idx < 0) throw safeErr('客户不存在', 404);
       if (!canAccessRecord(user, clients[idx].owner)) throw safeErr('无权关联该客户', 403);
@@ -408,7 +410,6 @@ export function createChatSyncRoutes({
         await write('clients', clients);
       }
 
-      const bindings = await read(BINDINGS_BASE);
       const binding = upsertBinding(bindings, {
         channel,
         customerId: input.customerId || buyer.customerId,
@@ -424,7 +425,15 @@ export function createChatSyncRoutes({
       if (!binding) throw safeErr('当前页面缺少可绑定的外部账号标识（customerId 或询盘 ID）');
       await write(BINDINGS_BASE, bindings);
       logAudit(user, 'update', 'chat-bindings', binding.id, `绑定 ${channel} 会话到 ${client.company}`);
-      send(res, 200, { ok: true, client, binding });
+      const { clientInquiries, recentComms } = buildClientRelated(client, inquiries, comms, user, visibleRecords);
+      let resolvedOwner = resolveTargetOwner(user, users(), isMgr, '', buyer.owner || '');
+      if (isMgr && !resolvedOwner.matched && client.owner) {
+        const clientOwner = users().find((u) => u.id === client.owner);
+        if (clientOwner) {
+          resolvedOwner = { owner: clientOwner.id, ownerName: clientOwner.name || clientOwner.username, matched: true, locked: false, matchedFrom: 'client' };
+        }
+      }
+      send(res, 200, { ok: true, client, binding, inquiries: clientInquiries, recentComms, resolvedOwner });
       return true;
     }
 
@@ -518,7 +527,7 @@ export function createChatSyncRoutes({
           summary: normText(parsed.summary) || defaultDraft.summary,
           clientDraft: {
             company: normText(cd.company) || defaultDraft.clientDraft.company,
-            country: normText(cd.country) || defaultDraft.clientDraft.country,
+            country: normalizeCountry(cd.country) || defaultDraft.clientDraft.country,
             contactName: normText(cd.contactName) || defaultDraft.clientDraft.contactName,
             contactEmail: normalizeEmail(cd.contactEmail) || defaultDraft.clientDraft.contactEmail,
             contactPhone: normText(cd.contactPhone) || defaultDraft.clientDraft.contactPhone,

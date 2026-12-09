@@ -10,6 +10,7 @@ test('sales fields and quotation revisions persist through authenticated APIs',{
 
  assert.equal((await request('/api/mail/accounts','PUT',{host:'unused'},tok)).status,410);
  assert.equal((await request('/api/mail/imap','PUT',{host:'unused'},tok)).status,410);
+ assert.equal((await request('/api/mail/send','POST',{to:'a@b.com'},tok)).status,410);
  const order=await(await request('/api/orders','POST',{orderNo:'SALE-1',productionProgress:70,depositPercent:30,paidPercent:12.5},tok)).json();
  assert.equal(order.paidPercent,12.5);
  assert.equal((await request('/api/orders/'+order.id,'PUT',{productionProgress:101},tok)).status,400);

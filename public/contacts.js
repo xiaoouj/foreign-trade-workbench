@@ -5,6 +5,15 @@
 let contacts = [];
 const CONTACT_ROLES = ['采购', '老板', '收货人', '财务', '技术', '其他'];
 
+// 电话号码默认脱敏（前三 + **** + 后四），点「显示」才完整展示
+const revealedContactPhones = new Set();
+function maskContactPhone(p) {
+  const s = String(p || '').replace(/\s+/g, '');
+  if (!s) return '';
+  if (s.length <= 7) return s.slice(0, 2) + '****';
+  return s.slice(0, 3) + '****' + s.slice(-4);
+}
+
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 async function fetchContacts() {
@@ -31,7 +40,7 @@ async function renderContactsInto(clientId, mount) {
       <div class="contact-avatar">${esc((c.name || '?')[0].toUpperCase())}</div>
       <div class="contact-main">
         <div class="contact-name">${esc(c.name || '未命名')} ${c.isPrimary ? '<span class="tag-primary">主联系人</span>' : ''}</div>
-        <div class="contact-meta">${esc(c.role || '')}${c.title ? ' · ' + esc(c.title) : ''}${c.phone ? ' · 📞 ' + esc(c.phone) : ''}${c.email ? ' · ✉️ ' + esc(c.email) : ''}</div>
+        <div class="contact-meta">${esc(c.role || '')}${c.title ? ' · ' + esc(c.title) : ''}${c.phone ? ' · ' + esc(revealedContactPhones.has(c.id) ? c.phone : maskContactPhone(c.phone)) + ' <button type="button" class="link-btn" data-cph-reveal="' + c.id + '">' + (revealedContactPhones.has(c.id) ? '隐藏' : '显示') + '</button>' : ''}${c.email ? ' · ' + esc(c.email) : ''}</div>
       </div>
       <div class="contact-ops">
         ${c.isPrimary ? '' : '<button class="link-btn" data-setprim="' + c.id + '">设为主</button>'}
@@ -43,6 +52,11 @@ async function renderContactsInto(clientId, mount) {
 }
 
 function bindContactBtns(clientId, mount, rows) {
+  mount.querySelectorAll('[data-cph-reveal]').forEach((b) => b.onclick = () => {
+    const id = b.dataset.cphReveal;
+    if (revealedContactPhones.has(id)) revealedContactPhones.delete(id); else revealedContactPhones.add(id);
+    renderContactsInto(clientId, mount);
+  });
   const add = mount.querySelector('#cdAddContact');
   if (add) add.onclick = () => openContactModal(clientId, null, mount);
   mount.querySelectorAll('[data-edit-c]').forEach((b) => b.onclick = () => {

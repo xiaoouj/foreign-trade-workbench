@@ -10,7 +10,6 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import { auditSummary, auditSubject } from './audit-summary.js';
 import { createOrderExchange } from './order-exchange.js';
-import tls from 'node:tls';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 // 数据访问层（MySQL / JSON 双后端，2026-08-21 升级）。对外 readJson/writeJson 签名不变，底层按 STORAGE_MODE 切换。
@@ -19,13 +18,43 @@ import {mergeQuoteVersions} from './quote-version-merge.js';
 import {sameCustomer, reconcileInquiries, provisionQuoteInquiry} from './inquiry-link.js';
 import {normalizeSalesFields, createQuote, reviseQuote, quoteNumberKey} from './sales-records.js';
 import './public/order-workflow.js';
+import './public/country.js';
+const countryLabel = globalThis.FTWCountry.label;
 const orderWorkflow = globalThis.FTWOrderWorkflow;
-const {normalizeOrderCategory} = globalThis.FTWOrderAnalysis;
+const orderAnalysis = globalThis.FTWOrderAnalysis;
+const {normalizeOrderCategory} = orderAnalysis;
 function normalizeOrderFields(input) {
-  const out=normalizeSalesFields(input);
+  const out=normalizeSalesFields(input, ['productionProgress','depositPercent','paidPercent','probability']);
+  for (const [amount, percent] of [['depositAmount','depositPercent'],['paidAmount','paidPercent']]) {
+    if (Object.hasOwn(out, amount)) {
+      const raw = out[amount];
+      if (raw == null || raw === '') out[amount] = null;
+      else {
+        const value = Number(raw);
+        if (!['number','string'].includes(typeof raw) || !String(raw).trim() || !Number.isFinite(value) ||
+            value < 0 || value > 1e12 || Math.abs(value*100-Math.round(value*100)) > 1e-5) {
+          throw new Error('付款金额须为非负数，最多保留两位小数');
+        }
+        out[amount] = value;
+      }
+    }
+    if (out[amount] != null && out[percent] != null) throw new Error('同一款项只能按比例或按金额填写');
+    if (out[amount] != null) out[percent] = null;
+    if (out[percent] != null) out[amount] = null;
+  }
+  if ('stage' in out && !orderWorkflow.opportunityStages.includes(out.stage)) throw new Error('无效商机阶段');
   delete out.orderFx; // 折算记录只由服务器写入
   if ('status' in out && ![...orderWorkflow.statuses,...orderWorkflow.legacyStatuses].includes(out.status)) throw new Error('无效订单状态');
   return out;
+}
+function validateOrderPayments(order) {
+  const total = order.amount == null || String(order.amount).trim() === '' ? NaN : Number(order.amount);
+  for (const [key,label] of [['depositAmount','约定预付款'],['paidAmount','实际已付款']]) {
+    if (order[key] == null) continue;
+    if (!Number.isFinite(total) || total < 0 || order[key] > total) {
+      throw new Error(label + '金额不能超过订单总额，请核对订单金额');
+    }
+  }
 }
 import { createCatalogRoutes } from './catalog-routes.js';
 import { createCatalogStore } from './catalog-store.js';
@@ -34,8 +63,8 @@ import { createChatSyncRoutes } from './chat-sync.js';
 import { planOrderProducts, productCategoryGroups, quoteProductLines, validateProduct, visibleHistory } from './product-catalog.js';
 // AI 管家编排层（2026-08-26 P0）：工具协议 + 查询工具服务端执行；写动作返回前端确认后走现有 REST（继承 RBAC/审计）
 import { handleAiAgent } from './ai-agent.js';
-// 文档解析（PDF/Word/Excel，2026-09-14 升级：替换手写实现）
-import { parseDocument } from './doc-parser.js';
+// 文档解析（PDF/Word/Excel，2026-09-14 升级；2026-12-08 移入 worker_threads 并加硬超时）
+import { parseDocumentIsolated } from './doc-parser.js';
 import { createReleaseNotice, blockedPublicPath, announcementWasRead } from './release-notice.js';
 let releaseNotice;
 
@@ -99,6 +128,31 @@ const inquiryIntakeRoutes = createInquiryIntakeRoutes({
 const catalogRoutes = createCatalogRoutes({ root: __dirname,
   read: base => readJson(path.join(DATA_DIR, base + '.json'), []),
   write: (base, rows) => writeJson(path.join(DATA_DIR, base + '.json'), rows),
+  readPriceRows: async ids => {
+    if (STORAGE_MODE === 'mysql') return dal.readCatalogPriceRows(ids);
+    const history = await readJson(path.join(DATA_DIR,'product-history.json'),[]);
+    return ids ? history.filter(row=>ids.includes(row.productId)) : history;
+  },
+  readProductsById: async ids => {
+    const clean = (ids || []).filter(Boolean);
+    if (!clean.length) return [];
+    return STORAGE_MODE === 'mysql' ? dal.readProductsById(clean) :
+      (await readJson(PRODUCTS_FILE)).filter(product=>clean.includes(product.id));
+  },
+  readHistoryByIds: async ids => {
+    const clean = (ids || []).filter(Boolean);
+    if (!clean.length) return [];
+    return STORAGE_MODE === 'mysql' ? dal.readHistoryByIds(clean) :
+      (await readJson(path.join(DATA_DIR,'product-history.json'),[])).filter(row=>clean.includes(row.id));
+  },
+  readHistoryByProductIds: async ids => {
+    const clean = (ids || []).filter(Boolean);
+    if (!clean.length) return [];
+    return STORAGE_MODE === 'mysql' ? dal.readHistoryByProductIds(clean) :
+      (await readJson(path.join(DATA_DIR,'product-history.json'),[])).filter(row=>clean.includes(row.productId));
+  },
+  canUpsert: () => STORAGE_MODE === 'mysql',
+  upsertCatalog: (collections, removals) => dal.upsertCatalog(collections, undefined, removals),
   commit: catalogStore.commit, body: readBody, send: sendJson, audit: logAudit });
 const chatSyncRoutes = createChatSyncRoutes({
   read: base => readJson(path.join(DATA_DIR, base + '.json'), []),
@@ -110,7 +164,9 @@ const chatSyncRoutes = createChatSyncRoutes({
 async function attachOrderCatalogProducts(order) {
   if (!Array.isArray(order.items) || !order.items.length) return null;
   const existing = await readJson(PRODUCTS_FILE);
-  const {items,additions} = planOrderProducts(order,existing);
+  const categorized = order.items.some(line=>line?.catalogCategoryGroup);
+  const groups = categorized ? productCategoryGroups(await readJson(path.join(DATA_DIR,'product-category-settings.json'),[])) : undefined;
+  const {items,additions} = planOrderProducts(order,existing,Date.now(),groups);
   order.items = items;
   if (!additions.length) return null;
   return STORAGE_MODE === 'mysql' ? additions : [...existing,...additions];
@@ -121,13 +177,34 @@ async function saveOrderWithCatalog(orders, order, products) {
 }
 async function enrichQuoteCatalog(input, user, previous = {}) {
   if (!Array.isArray(input.items)) return input;
-  const products = await readJson(PRODUCTS_FILE);
-  const items = quoteProductLines(input.items, products, previous.items || []);
-  const history = visibleHistory(await readJson(path.join(DATA_DIR, 'product-history.json'), []), user, await readJson(CLIENTS_FILE));
+  const previousItems = previous.items || [];
+  // 仅查询本次报价单实际引用的产品，避免全表读取 6000+ 产品
+  const neededProductIds = [...new Set(input.items.map((line, i) => {
+    if (!line?.productId) return null;
+    const prior = previousItems[i];
+    if (prior?.productSnapshot && ['productId', 'name', 'description', 'unit'].every(field => line[field] === prior[field])) return null;
+    return line.productId;
+  }).filter(Boolean))];
+  const products = neededProductIds.length
+    ? (STORAGE_MODE === 'mysql' ? await dal.readProductsById(neededProductIds) : await readJson(PRODUCTS_FILE))
+    : [];
+  const items = quoteProductLines(input.items, products, previousItems);
   const currency = input.currency || previous.currency || 'USD';
+  // 仅查询变更或新增引用的历史报价记录，不再把 60MB product_history 全表读进内存
+  const neededHistoryIds = [...new Set(items.map((line, i) => {
+    if (!line?.sourceHistoryId) return null;
+    const prior = previousItems[i];
+    if (prior?.sourceHistoryId === line.sourceHistoryId && prior.productId === line.productId && prior.unitPrice === line.unitPrice && previous.currency === currency) return null;
+    return line.sourceHistoryId;
+  }).filter(Boolean))];
+  if (!neededHistoryIds.length) return { ...input, items };
+  const rawHistory = STORAGE_MODE === 'mysql'
+    ? await dal.readHistoryByIds(neededHistoryIds)
+    : (await readJson(path.join(DATA_DIR, 'product-history.json'), [])).filter(r => neededHistoryIds.includes(r.id));
+  const history = visibleHistory(rawHistory, user, isBusinessManager(user) ? [] : await readJson(CLIENTS_FILE));
   for (let i = 0; i < items.length; i++) {
     const line = items[i]; if (!line.sourceHistoryId) continue;
-    const prior = previous.items?.[i];
+    const prior = previousItems[i];
     if (prior?.sourceHistoryId === line.sourceHistoryId && prior.productId === line.productId && prior.unitPrice === line.unitPrice && previous.currency === currency) continue;
     const source = history.find(r => r.id === line.sourceHistoryId && r.productId === line.productId);
     if (!source) throw permissionError('无权引用该历史价格或产品关联不一致');
@@ -475,11 +552,15 @@ async function jsonWrite(file, data) {
 // ---------- 双后端分发器（2026-08-21 升级） ----------
 // 业务代码调用的仍是 readJson/writeJson，签名完全不变；底层按 STORAGE_MODE 切到 MySQL 或 JSON 文件。
 async function readJson(file, fallback) {
-  if (STORAGE_MODE === 'mysql') {
-    const base = path.basename(file, '.json');
-    return dal.readCollection(base, fallback);
+  const data = STORAGE_MODE === 'mysql'
+    ? await dal.readCollection(path.basename(file, '.json'), fallback)
+    : await jsonRead(file, fallback);
+  if (file === CLIENTS_FILE && Array.isArray(data)) {
+    for (const client of data) {
+      if (typeof client?.country === 'string') client.country = countryLabel(client.country);
+    }
   }
-  return jsonRead(file, fallback);
+  return data;
 }
 async function writeJson(file, data) {
   if (STORAGE_MODE === 'mysql') {
@@ -743,8 +824,8 @@ function decodeImportFile(name, data) {
   return { ext, buf };
 }
 async function parseImportDocument(ext, buf) {
-  // 2026-09-14：改为调用 doc-parser.js（mammoth/xlsx/pdf-parse）
-  return await parseDocument(ext, buf);
+  // 2026-12-08：放入 worker_threads 解析并加硬超时，避免大文件卡死主线程事件循环
+  return await parseDocumentIsolated(ext, buf);
 }
 function importText(value, max = 2000) { return String(value == null ? '' : value).trim().slice(0, max); }
 function importKey(value) { return importText(value, 300).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); }
@@ -770,7 +851,7 @@ function normalizeImportAnalysis(raw, existing) {
     seen.add(importKey(company));
     const email = importText(item?.contactEmail, 300).toLowerCase();
     const match = existing.find((x) => importKey(x.company) === importKey(company) || (email && importText(x.contactEmail, 300).toLowerCase() === email));
-    clients.push({ rowId: 'c_' + clients.length, decision: match ? 'skip' : 'create', duplicateOf: match ? { id: match.id, company: match.company } : null, data: { company, country: importText(item.country, 120), website: importText(item.website, 500), address: importText(item.address, 500), contactName: importText(item.contactName, 160), contactEmail: email, contactPhone: importText(item.contactPhone, 120), stage: importText(item.stage, 50) || '潜在', source: importText(item.source, 100) || '文件导入', tags: Array.isArray(item.tags) ? item.tags.map((x) => importText(x, 50)).filter(Boolean).slice(0, 20) : [], notes: importText(item.notes, 4000) } });
+    clients.push({ rowId: 'c_' + clients.length, decision: match ? 'skip' : 'create', duplicateOf: match ? { id: match.id, company: match.company } : null, data: { company, country: countryLabel(importText(item.country, 120)), website: importText(item.website, 500), address: importText(item.address, 500), contactName: importText(item.contactName, 160), contactEmail: email, contactPhone: importText(item.contactPhone, 120), stage: importText(item.stage, 50) || '潜在', source: importText(item.source, 100) || '文件导入', tags: Array.isArray(item.tags) ? item.tags.map((x) => importText(x, 50)).filter(Boolean).slice(0, 20) : [], notes: importText(item.notes, 4000) } });
   }
   const companyKnown = new Set(clients.map((x) => importKey(x.data.company)));
   const entities = (key, fields) => (Array.isArray(raw?.[key]) ? raw[key] : []).map((x, i) => ({ rowId: key.slice(0, 1) + '_' + i, data: Object.fromEntries(fields.map((f) => [f, importText(x?.[f], f === 'content' || f === 'notes' ? 8000 : 500)])), companyKey: importKey(x?.company) })).filter((x) => x.companyKey && (companyKnown.has(x.companyKey) || existing.some((c) => importKey(c.company) === x.companyKey)));
@@ -787,7 +868,9 @@ async function commitImportJob(job, decisions, user) {
   const byCompany = new Map(visibleRecords(clients, user).map((c) => [importKey(c.company), c]));
   for (const row of job.analysis.clients || []) {
     const choice = ['create', 'update', 'skip'].includes(decisions[row.rowId]) ? decisions[row.rowId] : row.decision;
-    const incoming = row.data || {}; const key = importKey(incoming.company); const old = byCompany.get(key);
+    const incoming = { ...row.data };
+    if (typeof incoming.country === 'string') incoming.country = countryLabel(incoming.country);
+    const key = importKey(incoming.company); const old = byCompany.get(key);
     if (choice === 'skip') { result.skipped++; continue; }
     if (old && choice === 'update') {
       if (!canAccessRecord(user, old.owner)) { result.skipped++; continue; }
@@ -875,14 +958,19 @@ function withOwner(body, user) {
 }
 const OWNED_API = /^\/api\/(clients|orders|inquiries|quotations|shipments|emails|comms|exceptions|finance|tasks|contacts|chats|knowledge|comm-templates|products|suppliers)(?:\/|$)/;
 async function validateBusinessBody(req, body) {
-  if (!req.user || !OWNED_API.test(new URL(req.url, 'http://local').pathname)) return body;
+  const route = new URL(req.url, 'http://local').pathname;
+  if (!req.user || !OWNED_API.test(route)) return body;
   const user = req.user;
+  const clientRoute = route === '/api/clients' || route.startsWith('/api/clients/');
   const validate = async value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw permissionError('记录格式错误', 400);
     if ('owner' in value) Object.assign(value, ownerFields(value, user));
     else delete value.ownerName; // 姓名由服务端根据账号确定，不能伪造
     delete value.id; delete value.createdAt; delete value.updatedAt;delete value.originQuoteId;
-    if(new URL(req.url,'http://local').pathname.startsWith('/api/clients')&&value.source==='报价建档')value.source='阿里巴巴';
+    if (clientRoute) {
+      if (value.source === '报价建档') value.source = '阿里巴巴';
+      if (typeof value.country === 'string') value.country = countryLabel(value.country);
+    }
     for (const [key, file] of [['clientId', CLIENTS_FILE], ['inquiryId', INQ_FILE], ['orderId', ORDERS_FILE], ['quotationId', QUOTATIONS_FILE], ['quoteId', QUOTATIONS_FILE]]) {
       if (!value[key]) continue;
       const target = (await readJson(file)).find(row => row.id === value[key]);
@@ -999,125 +1087,6 @@ async function readAudit() {
   } catch { return []; }
 }
 
-// ---------- 邮件发送（Node 内置 net/tls，无第三方依赖） ----------
-// 返回 Promise；成功 resolve({ok:true})，失败 reject(Error)
-function sendSmtpMail(cfg) {
-  const port = Number(cfg.port) || (cfg.secure ? 465 : 587);
-  const doStarttls = !cfg.secure && cfg.starttls !== false;
-  let buf = '';
-  let dataHandler = null;
-  return new Promise((resolve, reject) => {
-    let sock;
-    try {
-      sock = cfg.secure
-        ? tls.connect({ host: cfg.host, port, rejectUnauthorized: false, timeout: 30000 })
-        : net.connect({ host: cfg.host, port, timeout: 30000 });
-    } catch (e) { return reject(e); }
-
-    let expecting = null;
-    function waitFor(code) {
-      return new Promise((res, rej) => { expecting = { code, res, rej }; });
-    }
-    function sendline(s) { try { sock.write(s + '\r\n'); } catch (e) { reject(e); } }
-    const caps = [];
-    function onLine(line) {
-      const m = /^(\d{3})([\s-])(.*)$/.exec(line);
-      if (!m) return;
-      const code = m[1];
-      if (m[2] === '-') { if (/STARTTLS/i.test(line)) caps.push('STARTTLS'); return; }
-      if (/STARTTLS/i.test(line)) caps.push('STARTTLS');
-      const exp = expecting; expecting = null;
-      if (!exp) return;
-      if (code[0] === '2' || code === exp.code) exp.res({ code, text: m[3] });
-      else exp.rej(new Error(`SMTP ${code}: ${m[3]}`));
-    }
-    function attachData(s) {
-      if (dataHandler) s.removeListener('data', dataHandler);
-      dataHandler = (d) => {
-        buf += d.toString();
-        let i;
-        while ((i = buf.indexOf('\r\n')) >= 0) {
-          const line = buf.slice(0, i); buf = buf.slice(i + 2);
-          onLine(line);
-        }
-      };
-      s.on('data', dataHandler);
-    }
-    sock.on('error', (e) => { if (expecting) { expecting.rej(e); expecting = null; } else reject(e); });
-    sock.on('timeout', () => { try { sock.destroy(); } catch {} reject(new Error('SMTP 连接超时')); });
-    attachData(sock);
-
-    (async () => {
-      try {
-        await waitFor('220'); // 服务就绪
-        sendline('EHLO ' + (cfg.helo || 'localhost'));
-        await waitFor('250');
-        if (doStarttls && caps.includes('STARTTLS')) {
-          sendline('STARTTLS');
-          await waitFor('220');
-          const tlsSock = await new Promise((res, rej) => {
-            const t = tls.connect({ socket: sock, rejectUnauthorized: false });
-            t.on('secureConnect', () => res(t));
-            t.on('error', rej);
-          });
-          sock.removeListener('data', dataHandler);
-          sock = tlsSock;
-          sock.on('error', (e) => { if (expecting) { expecting.rej(e); expecting = null; } else reject(e); });
-          sock.on('timeout', () => { try { sock.destroy(); } catch {} reject(new Error('SMTP 连接超时')); });
-          caps.length = 0;
-          attachData(sock);
-          sendline('EHLO ' + (cfg.helo || 'localhost'));
-          await waitFor('250');
-        }
-        if (cfg.user) {
-          sendline('AUTH LOGIN');
-          await waitFor('334');
-          sendline(Buffer.from(String(cfg.user), 'utf8').toString('base64'));
-          await waitFor('334');
-          sendline(Buffer.from(String(cfg.pass || ''), 'utf8').toString('base64'));
-          await waitFor('235');
-        }
-        sendline('MAIL FROM:<' + cfg.from + '>');
-        await waitFor('250');
-        const recips = [cfg.to, cfg.cc, cfg.bcc].filter(Boolean)
-          .flatMap((x) => String(x).split(','))
-          .map((s) => s.trim()).filter(Boolean);
-        for (const r of recips) { sendline('RCPT TO:<' + r + '>'); await waitFor('250'); }
-        sendline('DATA');
-        await waitFor('354');
-        sendline(buildMime({
-          from: cfg.from, to: cfg.to, cc: cfg.cc,
-          subject: cfg.subject || '(无主题)', text: cfg.text || '', html: cfg.html || '',
-        }));
-        sendline('.');
-        await waitFor('250');
-        sendline('QUIT');
-        resolve({ ok: true });
-      } catch (e) {
-        try { sock.write('QUIT\r\n'); } catch {}
-        reject(e);
-      }
-    })();
-  });
-}
-function buildMime({ from, to, cc, subject, text, html }) {
-  const boundary = '----ftw' + Date.now().toString(36);
-  const headers = [
-    'From: ' + from,
-    'To: ' + to,
-    cc ? 'Cc: ' + cc : '',
-    'Subject: =?UTF-8?B?' + Buffer.from(subject || '', 'utf8').toString('base64') + '?=',
-    'MIME-Version: 1.0',
-    'Content-Type: multipart/alternative; boundary="' + boundary + '"',
-    '',
-  ].filter(Boolean).join('\r\n');
-  let parts = '';
-  if (text) parts += '--' + boundary + '\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n' + text.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n') + '\r\n';
-  if (html) parts += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n' + html.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n') + '\r\n';
-  parts += '--' + boundary + '--\r\n';
-  return headers + '\r\n' + parts;
-}
-
 // ---------- 供应商资料附件夹 ----------
 // 目录两级结构（方便按产品找资料）：
 //   data/uploads/suppliers/<产品分类>/<公司名称>/<8位前缀>-<文件名>
@@ -1209,65 +1178,101 @@ function rejectDuplicateOrderNumber(res, orders, orderNo, exceptId) {
 const aiOrderUpdateFields = {
   clientName: '客户', country: '国家', amount: '订单金额', currency: '币种',
   status: '状态', orderDate: '下单日期', deliveryDate: '交期', paymentTerms: '付款方式',
-  notes: '备注', items: '产品明细'
+  notes: '备注', items: '产品与费用明细', orderCategory: '订单分类', stage: '商机阶段', probability: '成交概率',
+  owner: '负责人', inquiryId: '关联询盘', productionProgress: '生产进度',
+  depositPercent: '约定预付款比例', depositAmount: '约定预付款金额',
+  paidPercent: '实际已付款比例', paidAmount: '实际已付款金额'
 };
 function aiOrderUpdate(order, body, fields) {
   const patch = {}, changes = [];
-  const { itemKey, linkedId } = globalThis.FTWOrderProducts;
+  const { itemKey, linkedId, chargeType } = globalThis.FTWOrderProducts;
   const productKey = row => itemKey({ ...row, productId: undefined, productSnapshot: undefined });
   const shownItems = (items, currency) => (items || []).map(row => ({
     name: row.name || row.productName || row.product || '',
     description: row.description || row.model || row.desc || row.parameters || '',
-    qty: row.qty, unit: row.unit, unitPrice: row.unitPrice, lineAmount: row.lineAmount, currency
+    qty: row.qty, unit: row.unit, unitPrice: row.unitPrice, lineAmount: row.lineAmount, type:chargeType(row),
+    productId: row.catalogProductId || linkedId(row),
+    catalogCategoryGroup: row.catalogCategoryGroup || '', currency
   }));
+  const numeric = new Set(['amount','probability','productionProgress','depositPercent','paidPercent','depositAmount','paidAmount']);
+  const nullable = new Set(['orderCategory','inquiryId','productionProgress','depositPercent','paidPercent','depositAmount','paidAmount','probability']);
+  const selected = new Set(fields);
+  for (const [amount,percent] of [['depositAmount','depositPercent'],['paidAmount','paidPercent']]) {
+    if (selected.has(amount) && body[amount] != null) selected.add(percent);
+    if (selected.has(percent) && body[percent] != null) selected.add(amount);
+  }
   const newCurrency = typeof body.currency === 'string' && body.currency.trim() || order.currency;
   for (const [key, label] of Object.entries(aiOrderUpdateFields)) {
-    if (!fields.includes(key) || !Object.hasOwn(body, key)) continue;
+    if (!selected.has(key) || !Object.hasOwn(body, key)) continue;
     const value = body[key];
     if (key === 'items') {
       if (!Array.isArray(value)) throw new Error('订单产品明细格式无效');
       if (!value.length) continue;
       const previousItems = Array.isArray(order.items) ? order.items.filter(Boolean) : [];
-      const old = shownItems(previousItems, order.currency), next = shownItems(value, fields.includes('currency') ? newCurrency : order.currency);
-      if (JSON.stringify(old) === JSON.stringify(next)) continue;
+      const old = shownItems(previousItems, order.currency);
       const previousByIdentity = new Map();
       for (const row of previousItems) {
         const identity = productKey(row), prior = previousByIdentity.get(identity);
         if (!previousByIdentity.has(identity)) previousByIdentity.set(identity,row);
         else if (prior && (linkedId(prior) !== linkedId(row) || prior.type !== row.type)) previousByIdentity.set(identity,null);
       }
-      patch.items = value.map(row => {
+      const lines = value.map(row => {
         if (!row || typeof row.name !== 'string' || !row.name.trim()
             || (row.description != null && typeof row.description !== 'string')
             || (row.unit != null && typeof row.unit !== 'string') || !Number.isFinite(row.qty)
             || row.qty <= 0 || !Number.isFinite(row.unitPrice) || row.unitPrice < 0
             || (row.lineAmount != null && (!Number.isFinite(row.lineAmount) || row.lineAmount < 0))) {
-          throw new Error('请核对产品名称、数量、单价和金额');
+          throw new Error('请核对产品或费用名称、数量、单价和金额');
         }
         const {name,description,qty,unit,unitPrice,lineAmount}=row;
         const prior = previousByIdentity.get(productKey({name,description,unit}));
-        const productId = prior && linkedId(prior);
+        const feeType = chargeType(row);
+        const productId = !feeType && !row.catalogProductId && !row.catalogCategoryGroup && prior && linkedId(prior);
+        const type = feeType || prior?.type || row.type;
         return {name,description,qty,unit,unitPrice,lineAmount,
-          ...(productId ? {productId} : {}), ...(prior?.type ? {type:prior.type} : {})};
+          ...(productId ? {productId} : {}), ...(type ? {type} : {}),
+          ...(row.catalogProductId ? {catalogProductId:row.catalogProductId} : {}),
+          ...(row.catalogCategoryGroup ? {catalogCategoryGroup:row.catalogCategoryGroup} : {})};
       });
+      const next = shownItems(lines, fields.includes('currency') ? newCurrency : order.currency);
+      if (JSON.stringify(old) === JSON.stringify(next)) continue;
+      patch.items = lines;
       changes.push({ key, label, old, next });
       continue;
     }
-    if (value == null || String(value).trim() === '') continue;
-    if (key !== 'amount' && typeof value !== 'string') throw new Error('订单字段格式无效');
-    const next = key === 'amount' ? Number(value) : value.trim();
+    const blank = value == null || String(value).trim() === '';
+    if (blank && !nullable.has(key)) continue;
+    if (!blank && !numeric.has(key) && typeof value !== 'string') throw new Error('订单字段格式无效');
+    const next = blank ? null : numeric.has(key) ? Number(value) : value.trim();
     if (key === 'amount' && (!Number.isFinite(next) || next < 0)) throw new Error('订单金额无效');
-    const old = order[key];
-    if (key === 'amount' ? old != null && old !== '' && Number(old) === next : old === next) continue;
+    const old = order[key] == null || order[key] === '' ? null : order[key];
+    if (key === 'clientName') {
+      const priorClient = order.clientId || null, clientId = body.clientId || (old === next ? priorClient : null);
+      if (old === next && priorClient === clientId) continue;
+      patch.clientId = clientId;
+      if (old === next) {
+        changes.push({ key, label:'客户档案关联', old:priorClient ? old + '（已关联）' : '仅客户名称',
+          next:clientId ? next + '（确认关联）' : '仅客户名称' });
+        continue;
+      }
+    } else if ((numeric.has(key) && old != null ? Number(old) : old) === next) continue;
     patch[key] = next;
-    changes.push({ key, label, old, next });
+    if (key === 'owner') {
+      patch.ownerName = body.ownerName;
+      changes.push({key,label,old:order.ownerName || old,next:body.ownerName || next});
+    } else changes.push({ key, label, old, next });
   }
   if (patch.currency && patch.currency !== order.currency
       && (!(fields.includes('amount') && body.amount != null && String(body.amount).trim() !== '')
           || (order.items?.length && !patch.items))) {
     throw new Error('更改币种时，请同时核对订单总金额及原有产品明细的单价。');
   }
-  if (Object.hasOwn(patch,'clientName')) patch.clientId = body.clientId || null;
+  if (patch.currency && [
+    ['depositAmount','depositPercent'],['paidAmount','paidPercent']
+  ].some(([amount,percent]) => order[amount] != null && !selected.has(amount) && !selected.has(percent))) {
+    throw new Error('更改币种时，请同时核对原有的固定付款金额。');
+  }
+  validateOrderPayments({...order,...patch});
   return { patch, changes };
 }
 
@@ -1277,7 +1282,7 @@ function bulkRecordIds(value) {
   return [...new Set(value)];
 }
 
-const WRITE_LOCK_PATHS = /^\/api\/(packing-plans|clients|orders|inquiries|inquiry-drafts|inquiry-mcp|inquiry-mcp-tokens|chat-sync|shipments|products|emails|comms|comm-templates|suppliers|finance|exceptions|sales|settings|users|tasks|contacts|chats|webhook|quotations|knowledge|notifications|system-notices|announcement|crm-imports|upload|mail|ai)\b/;
+const WRITE_LOCK_PATHS = /^\/api\/(packing-plans|clients|orders|inquiries|inquiry-drafts|inquiry-mcp|inquiry-mcp-tokens|chat-sync|shipments|products|emails|comms|comm-templates|suppliers|finance|exceptions|sales|settings|users|tasks|contacts|chats|webhook|quotations|knowledge|notifications|system-notices|announcement|crm-imports|upload|ai)\b/;
 let writeChain = Promise.resolve();
 function serializeWrite(fn) {
   const next = writeChain.then(fn, fn);
@@ -1342,20 +1347,79 @@ async function deleteSalesDocument(kind, id, records, user) {
   await syncInquiryStages(user);
 }
 
+const SLOW_LOG_MS = Math.max(100, Number(process.env.FTW_SLOW_LOG_MS) || 1000);
+const PERF_LOG_DIR = path.join(DATA_DIR, 'logs');
+const PERF_LOG_FILE = path.join(PERF_LOG_DIR, 'slow-requests.jsonl');
+let perfLogDirReady = false;
+function recordSlowRequest(entry) {
+  const line = `[perf] ${entry.method} ${entry.path} status=${entry.status} total=${entry.totalMs}ms lockWait=${entry.lockWaitMs}ms user=${entry.user || '-'}${entry.aborted ? ' aborted=1' : ''}`;
+  console.log(line);
+  const payload = JSON.stringify(entry) + '\n';
+  (perfLogDirReady ? Promise.resolve() : fsp.mkdir(PERF_LOG_DIR, { recursive: true }).then(() => { perfLogDirReady = true; }))
+    .then(() => fsp.appendFile(PERF_LOG_FILE, payload, 'utf8'))
+    .catch(() => {});
+}
+
+function combinedSignal(timeoutMs, clientSignal) {
+  const timerSignal = abortAfter(timeoutMs);
+  return clientSignal ? AbortSignal.any([timerSignal, clientSignal]) : timerSignal;
+}
+
 const server = http.createServer({ maxHeaderSize: 64 * 1024 }, async (req, res) => {
+  const reqStart = Date.now();
   const url = new URL(req.url, `http://${req.headers.host}`);
   const p = url.pathname;
   const method = req.method;
-  // These AI / read-only operations only read business data; keeping them in the write
-  // queue blocks ordinary saves for the duration of the remote model request.
-  const readOnlyAi = method === 'POST' && (/^\/api\/ai\/(test|chat|agent)$/.test(p) || /^\/api\/chat-sync\/(match|analyze)$/.test(p));
+  const clientAbort = new AbortController();
+  req._clientSignal = clientAbort.signal;
+  let lockWaitMs = 0;
+  let logged = false;
+  const finishPerf = (aborted = false) => {
+    if (logged) return;
+    logged = true;
+    const totalMs = Date.now() - reqStart;
+    if (totalMs >= SLOW_LOG_MS || lockWaitMs >= 500) {
+      recordSlowRequest({
+        ts: new Date().toISOString(),
+        method,
+        path: p,
+        status: res.statusCode || 0,
+        totalMs,
+        lockWaitMs,
+        user: req.user?.username || req.user?.id || '',
+        aborted: !!aborted,
+      });
+    }
+  };
+  res.on('finish', () => finishPerf(false));
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientAbort.abort();
+      finishPerf(true);
+    }
+  });
+  // AI 只读请求、产品导入只读预览，以及自行在落库瞬间加锁的长耗时导入/识别接口，
+  // 不在外层持全局写锁，避免远程模型请求或文档解析期间堵死全站保存。
+  const bypassOuterWriteLock = method === 'POST' && (
+    /^\/api\/ai\/(test|chat|agent)$/.test(p)
+    || /^\/api\/chat-sync\/(match|analyze)$/.test(p)
+    || p === '/api/products/import-preview'
+    || p === '/api/crm-imports'
+    || /^\/api\/crm-imports\/[\w-]+\/analyze$/.test(p)
+  );
   try {
     if (!['GET','HEAD','OPTIONS'].includes(method)) await receiveBody(req);
     const run = () => {
       if (req.aborted || res.destroyed) return;
       return handleRequest(req,res,url,p,method);
     };
-    if (method !== 'GET' && WRITE_LOCK_PATHS.test(p) && !readOnlyAi) return await serializeWrite(run);
+    if (method !== 'GET' && WRITE_LOCK_PATHS.test(p) && !bypassOuterWriteLock) {
+      const queuedAt = Date.now();
+      return await serializeWrite(() => {
+        lockWaitMs += Date.now() - queuedAt;
+        return run();
+      });
+    }
     return await run();
   } catch (error) {
     if (!res.destroyed && !res.headersSent) sendJson(res,error.status || 400,{error:error.message});
@@ -1503,9 +1567,9 @@ async function handleRequest(req, res, url, p, method) {
       let text = '';
       try {
         if (ext === '.txt' || ext === '.csv') text = buf.toString('utf8');
-        else if (['.docx', '.xlsx', '.xls', '.pdf'].includes(ext)) text = await parseDocument(ext, buf);
+        else if (['.docx', '.xlsx', '.xls', '.pdf'].includes(ext)) text = await parseDocumentIsolated(ext, buf);
         else return sendJson(res, 400, { error: '仅支持 PDF / Word / Excel / TXT / CSV' });
-      } catch (e) { return sendJson(res, 500, { error: '解析失败：' + e.message }); }
+      } catch (e) { return sendJson(res, e.status || 500, { error: '解析失败：' + e.message }); }
       if (!text || !text.trim()) return sendJson(res, 422, { error: '未能从文件中提取到文本（可能是扫描件或加密文档）' });
       return sendJson(res, 200, { text: text.slice(0, 60000), size: buf.length, ext });
     }
@@ -1974,11 +2038,11 @@ async function handleRequest(req, res, url, p, method) {
             }
             if (!changes.length) return sendJson(res,200,order);
             const next = {...order,...patch,updatedAt:Date.now()};
-            if (Object.hasOwn(patch,'clientName') && order.quoteId) {
+            if (Object.hasOwn(patch,'clientId') && order.quoteId) {
               const quote = (await readJson(QUOTATIONS_FILE)).find(row=>row.id===order.quoteId);
               if (quote && !sameCustomer(next,quote)) return sendJson(res,400,{error:'识别的客户与关联报价不一致，请核对原订单。'});
             }
-            if (patch.clientName || patch.status) await validateInquiryLink(next,user,'order');
+            if (['clientId','status','inquiryId','owner'].some(key=>Object.hasOwn(patch,key))) await validateInquiryLink(next,user,'order');
             assignOrderExchange(next,order);
             const products = patch.items ? await attachOrderCatalogProducts(next) : null;
             list[list.indexOf(order)] = next;
@@ -1993,13 +2057,21 @@ async function handleRequest(req, res, url, p, method) {
         if (rejectDuplicateOrderNumber(res, list, body.orderNo)) return;
         const now = Date.now();
         const item = { id: genId(), createdAt: now, updatedAt: now, ...withOwner(body, user) };
+        item.stage ||= '赢单';
+        if (aiOrderImport) {
+          item.status ??= '待收预付款';
+          if (item.stage === '赢单') item.probability ??= 100;
+        }
+        try { validateOrderPayments(item); } catch (error) { return sendJson(res,400,{error:error.message}); }
         await validateInquiryLink(item,user,'order');
         assignOrderExchange(item);
         const products = await attachOrderCatalogProducts(item);
         list.push(item);
         await saveOrderWithCatalog(list,item,products);
-        await syncInquiryStages(user);
-        if (aiOrderImport) logAudit(user,'create','orders',item.id,'AI 识别新增');
+        if (aiOrderImport) {
+          await syncInquiryStages(user).catch(error=>console.error('[ai-order] 询盘联动失败',error.message));
+          logAudit(user,'create','orders',item.id,auditSummary('orders','create',item)+' · AI 识别');
+        } else await syncInquiryStages(user);
         return sendJson(res, 201, item);
       }
     }
@@ -2059,6 +2131,11 @@ async function handleRequest(req, res, url, p, method) {
       if ('orderNo' in body && quoteNumberKey(body.orderNo) !== quoteNumberKey(previous.orderNo)
           && rejectDuplicateOrderNumber(res, list, body.orderNo, previous.id)) return;
       const nextOrder={...previous,...body,id:om[1],updatedAt:Date.now()};
+      if (body.currency && body.currency !== previous.currency &&
+          ['depositAmount','paidAmount'].some(key => previous[key] != null && !Object.hasOwn(body,key))) {
+        return sendJson(res,400,{error:'更改币种时，请同时核对原有的固定付款金额。'});
+      }
+      try { validateOrderPayments(nextOrder); } catch (error) { return sendJson(res,400,{error:error.message}); }
       await validateInquiryLink(nextOrder,user,'order');
       assignOrderExchange(nextOrder,previous);
       const products = 'items' in body ? await attachOrderCatalogProducts(nextOrder) : null;
@@ -2613,71 +2690,9 @@ async function handleRequest(req, res, url, p, method) {
       return sendJson(res, 200, list[idx]);
     }
 
-    // ---------- 邮件账号配置（按用户存储 SMTP 配置） ----------
-    if (p === '/api/mail/accounts') {
-      if (method === 'GET') {
-        let data = {};
-        try { data = JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8')); } catch { /* 忽略 */ }
-        const acc = data[user.id] || {};
-        return sendJson(res, 200, { ...acc, pass: acc.pass ? '********' : '', hasPass: !!acc.pass });
-      }
-      if (method === 'PUT') return sendJson(res,410,{error:'邮箱配置功能已移除'});
-    }
-    // 发信：使用当前登录用户的 SMTP 配置
-    if (p === '/api/mail/send' && method === 'POST') {
-      const body = await readBody(req);
-      let data = {};
-      try { data = JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8')); } catch { /* 忽略 */ }
-      const acc = data[user.id];
-      if (!acc || !acc.host || !acc.user || !acc.pass) {
-        return sendJson(res, 400, { error: '请先在「邮件」页配置 SMTP 发信账号' });
-      }
-      const to = String(body.to || '').trim();
-      if (!to) return sendJson(res, 400, { error: '收件人不能为空' });
-      try {
-        await sendSmtpMail({
-          host: acc.host, port: acc.port, secure: !!acc.secure,
-          starttls: acc.starttls !== false,
-          user: acc.user, pass: acc.pass, from: acc.from || acc.user,
-          to, cc: body.cc, bcc: body.bcc,
-          subject: body.subject || '(无主题)',
-          text: body.text || '', html: body.html || '',
-        });
-        return sendJson(res, 200, { ok: true, message: '邮件已发送' });
-      } catch (e) {
-        return sendJson(res, 502, { error: '发送失败: ' + (e && e.message ? e.message : e) });
-      }
-    }
-    // 发信历史（每个用户独立）
-    if (p === '/api/mail/sent') {
-      if (method === 'GET') {
-        const data = await readJson(MAIL_SENT_FILE);
-        const rows = isBusinessManager(user) ? Object.entries(data || {}).flatMap(([owner, items]) => Array.isArray(items) ? items.map(item => ({ ...item, owner, ownerName: readUsers().users.find(u => u.id === owner)?.name || '' })) : []) : ((data && data[user.id]) || []);
-        return sendJson(res, 200, rows.sort((a, b) => (b.sentAt || 0) - (a.sentAt || 0)));
-      }
-      if (method === 'POST') {
-        const body = await readBody(req);
-        const data = await readJson(MAIL_SENT_FILE) || {};
-        if (!data[user.id]) data[user.id] = [];
-        const entry = { id: 'ms_' + genId().slice(0, 8), to: body.to || '', cc: body.cc || '', subject: body.subject || '', body: (body.body || '').slice(0, 2000), sentAt: Date.now(), replyTo: body.replyTo || '' };
-        data[user.id].push(entry);
-        // 只保留最近 50 条
-        if (data[user.id].length > 50) data[user.id] = data[user.id].slice(-50);
-        await writeJson(MAIL_SENT_FILE, data);
-        return sendJson(res, 201, entry);
-      }
-    }
-    // IMAP 收信配置（存储到 mail.json，连接器共享读取）
-    if (p === '/api/mail/imap') {
-      if (user.role !== 'admin') return sendJson(res, 403, { error: '仅管理员可管理公司收信配置' });
-      let data = {};
-      try { data = JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8')); } catch {}
-      if (!data.imap) data.imap = { host: '', port: '993', secure: true, user: '', pass: '', pollIntervalMs: 60000 };
-      if (method === 'GET') {
-        const cfg = { ...data.imap, pass: data.imap.pass ? '********' : '', hasPass: !!data.imap.pass };
-        return sendJson(res, 200, cfg);
-      }
-      if (method === 'PUT') return sendJson(res,410,{error:'邮箱配置功能已移除'});
+    // ---------- 邮件功能已下线（保留历史数据，不再对外提供收发信服务） ----------
+    if (p.startsWith('/api/mail/')) {
+      return sendJson(res, 410, { error: '邮件功能已下线' });
     }
 
     // Company and personal targets share one serialized read/validate/write.
@@ -2817,15 +2832,36 @@ async function handleRequest(req, res, url, p, method) {
         aiHint,
       });
     }
+    if (p === '/api/settings/order-categories' && method === 'POST') {
+      if (!isBusinessManager(user)) return sendJson(res, 403, {error:'仅管理员或经理可新增订单大类'});
+      const {name} = (await readBody(req)) || {};
+      if (!orderAnalysis.validCategoryName(name)) {
+        return sendJson(res, 400, {error:'请填写 1–40 个字符的分类名称，不能使用「待归类」等保留名称'});
+      }
+      const category = orderAnalysis.orderCategoryName(name);
+      if (orderAnalysis.categories.includes(normalizeOrderCategory(category))) {
+        return sendJson(res, 409, {error:'该订单大类已存在'});
+      }
+      const cur = await readJson(SETTINGS_FILE);
+      const orderCategories = [...orderAnalysis.customCategories, category];
+      await writeJson(SETTINGS_FILE, {...cur, orderCategories});
+      orderAnalysis.setCustomCategories(orderCategories);
+      logAudit(user, 'create', 'settings', null, '新增订单大类 · ' + category);
+      return sendJson(res, 201, {category, orderCategories});
+    }
+
     // ---------- 系统设置（询盘来源等） ----------
     if (p === '/api/settings') {
-      const cur = await readJson(SETTINGS_FILE);
+      const cur = (await readJson(SETTINGS_FILE)) || {};
       const forUser = value => ({ ...value, uiPrefs: { [user.id]: (value.uiPrefs || {})[user.id] || {} } });
       if (method === 'GET') return sendJson(res, 200, forUser(cur));
       if (method === 'PUT') {
         const body = await readBody(req);
         const { uiPrefs, ...companySettings } = body;
         if (Object.keys(companySettings).length && !isBusinessManager(user)) return sendJson(res, 403, { error: '仅管理员或经理可修改公司设置' });
+        if (Object.hasOwn(companySettings,'orderCategories')) {
+          return sendJson(res, 400, {error:'请到订单大类设置中新增分类'});
+        }
         if (uiPrefs && Object.keys(uiPrefs).some(id => id !== user.id)) return sendJson(res, 403, { error: '只能修改本人的界面偏好' });
         const next = { ...cur, ...companySettings };
         if (uiPrefs) next.uiPrefs = { ...(cur.uiPrefs || {}), [user.id]: uiPrefs[user.id] || {} };
@@ -2851,9 +2887,12 @@ async function handleRequest(req, res, url, p, method) {
       const id = 'imp_' + genId();
       const storedName = id + '-' + name;
       await fsp.writeFile(path.join(CRM_IMPORT_DIR, storedName), parsed.buf);
-      const list = await readJson(CRM_IMPORTS_FILE);
       const job = { id, owner: user.id, ownerName: user.name, createdAt: Date.now(), updatedAt: Date.now(), status: 'parsed', originalName: name, storedName, size: parsed.buf.length, sourceText: text.slice(0, 60000), analysis: null, result: null };
-      list.push(job); await writeJson(CRM_IMPORTS_FILE, list);
+      await serializeWrite(async () => {
+        const list = await readJson(CRM_IMPORTS_FILE);
+        list.push(job);
+        await writeJson(CRM_IMPORTS_FILE, list);
+      });
       return sendJson(res, 201, importJobForClient(job));
     }
     if (importMatch) {
@@ -2870,14 +2909,32 @@ async function handleRequest(req, res, url, p, method) {
         const visible = await visibleImportClients(user);
         const prompt = '你是外贸 CRM 文件录入助手。只根据文件内容提取客户资料，不得编造。仅返回合法 JSON，禁止 Markdown。格式：{"clients":[{"company":"","country":"","website":"","address":"","contactName":"","contactEmail":"","contactPhone":"","stage":"潜在","source":"文件导入","tags":[],"notes":""}],"contacts":[{"company":"","name":"","role":"","email":"","phone":""}],"inquiries":[{"company":"","product":"","country":"","contactName":"","contactEmail":"","expectedAmount":"","currency":"USD","source":"文件导入","notes":""}],"comms":[{"company":"","channel":"邮件","content":"","date":"YYYY-MM-DD"}]}。公司名不确定时不要输出客户；其他实体必须有公司名；日期不确定留空；最多 200 条客户。\n文件名：' + job.originalName + '\n文件内容：\n' + String(job.sourceText || '').slice(0, 60000);
         try {
-          const upstream = await fetch(joinUrl(cfg.baseUrl, '/chat/completions'), { method: 'POST', headers: { 'Content-Type': 'application/json', ...aiHeaders(cfg) }, body: JSON.stringify({ model: cfg.model, messages: [{ role: 'system', content: '你只输出合法 JSON。' }, { role: 'user', content: prompt }], temperature: 0, response_format: { type: 'json_object' }, reasoning_effort: 'none' }), signal: abortAfter(cfg.timeout || 120000) });
+          const upstream = await fetch(joinUrl(cfg.baseUrl, '/chat/completions'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...aiHeaders(cfg) },
+            body: JSON.stringify({ model: cfg.model, messages: [{ role: 'system', content: '你只输出合法 JSON。' }, { role: 'user', content: prompt }], temperature: 0, response_format: { type: 'json_object' }, reasoning_effort: 'none' }),
+            signal: combinedSignal(cfg.timeout || 120000, req._clientSignal),
+          });
           if (!upstream.ok) return sendJson(res, 502, { error: 'AI 接口返回 ' + upstream.status + ': ' + (await upstream.text()).slice(0, 300) });
           const reply = await upstream.json();
           const raw = reply?.choices?.[0]?.message?.content || '';
-          job.analysis = normalizeImportAnalysis(parseImportAiJson(raw), visible);
-          job.status = 'review'; job.updatedAt = Date.now(); await writeJson(CRM_IMPORTS_FILE, list);
-          return sendJson(res, 200, importJobForClient(job));
-        } catch (e) { return sendJson(res, 502, { error: aiErrMsg(e, cfg) }); }
+          const analysis = normalizeImportAnalysis(parseImportAiJson(raw), visible);
+          const savedJob = await serializeWrite(async () => {
+            const freshList = await readJson(CRM_IMPORTS_FILE);
+            const freshIdx = freshList.findIndex((x) => x.id === importId);
+            if (freshIdx < 0) return null;
+            freshList[freshIdx].analysis = analysis;
+            freshList[freshIdx].status = 'review';
+            freshList[freshIdx].updatedAt = Date.now();
+            await writeJson(CRM_IMPORTS_FILE, freshList);
+            return freshList[freshIdx];
+          });
+          if (!savedJob) return sendJson(res, 404, { error: '导入任务不存在' });
+          return sendJson(res, 200, importJobForClient(savedJob));
+        } catch (e) {
+          if (req._clientSignal?.aborted) return;
+          return sendJson(res, 502, { error: aiErrMsg(e, cfg) });
+        }
       }
       if (operation === 'commit' && method === 'POST') {
         if (!job.analysis) return sendJson(res, 409, { error: '请先完成 AI 识别' });
@@ -2935,11 +2992,30 @@ async function handleRequest(req, res, url, p, method) {
       const body = await readBody(req);
       return handleAiAgent(res, body, {
         user, sendJson,
+        clientSignal: req._clientSignal,
         resolveAiCfg: body => resolveAiCfg(user.role === 'admin' ? body : {}), joinUrl, aiHeaders, abortAfter, aiErrMsg,
         readJson, buildVisibleOwners, canAccessRecord,
         files: { CLIENTS_FILE, INQ_FILE, ORDERS_FILE, QUOTATIONS_FILE, COMM_FILE, TASKS_FILE, CONTACTS_FILE },
         readProducts: () => readJson(PRODUCTS_FILE, []),
-        visibleProductHistory: async () => visibleHistory(await readJson(path.join(DATA_DIR, "product-history.json"), []), user, await readJson(CLIENTS_FILE)),
+        readProductById: async (id) => {
+          if (!id) return null;
+          return STORAGE_MODE === 'mysql'
+            ? (await dal.readProductsById([id]))[0] || null
+            : (await readJson(PRODUCTS_FILE, [])).find((p) => p.id === id) || null;
+        },
+        visibleProductPriceRows: async (ids) => {
+          const rows = STORAGE_MODE === 'mysql'
+            ? await dal.readCatalogPriceRows(ids)
+            : (await readJson(path.join(DATA_DIR, 'product-history.json'), [])).filter((r) => !ids || ids.includes(r.productId));
+          return visibleHistory(rows, user, isBusinessManager(user) ? [] : await readJson(CLIENTS_FILE));
+        },
+        visibleProductHistoryForProduct: async (productId) => {
+          const rows = STORAGE_MODE === 'mysql'
+            ? await dal.readHistoryByProductIds([productId])
+            : (await readJson(path.join(DATA_DIR, 'product-history.json'), [])).filter((r) => r.productId === productId);
+          return visibleHistory(rows, user, isBusinessManager(user) ? [] : await readJson(CLIENTS_FILE));
+        },
+        visibleProductHistory: async () => visibleHistory(await readJson(path.join(DATA_DIR, "product-history.json"), []), user, isBusinessManager(user) ? [] : await readJson(CLIENTS_FILE)),
       });
     }
 
@@ -2971,7 +3047,7 @@ async function handleRequest(req, res, url, p, method) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...aiHeaders(cfg) },
           body: JSON.stringify(payload),
-          signal: abortAfter(cfg.timeout || 120000),
+          signal: combinedSignal(cfg.timeout || 120000, req._clientSignal),
           redirect: localOnly ? 'error' : 'follow',
         });
 
@@ -3295,6 +3371,7 @@ async function handleRequest(req, res, url, p, method) {
 
 releaseNotice = await createReleaseNotice(__dirname);
 await ensureStore();
+orderAnalysis.setCustomCategories((await readJson(SETTINGS_FILE))?.orderCategories);
 await orderExchange.load().catch(error => console.error('[order-fx cache]',error.message));
 try {
   const cached = await jsonRead(LIVE_RATES_FILE,null);

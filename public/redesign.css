@@ -42,8 +42,9 @@ html[data-theme-style="flow"] body .bell-badge { min-width:15px;height:15px;font
 html[data-theme-style="flow"] body .tb-avatar { width:32px;height:32px;border-radius:50%;background:var(--navy-800);color:#fff;font-size:12px;border:0; }
 html[data-theme-style="flow"] body .tb-create { border-radius:7px;background:var(--navy-800);color:#fff;height:36px;padding:0 13px;box-shadow:none;font-weight:500;font-size:13px; }
 html[data-theme-style="flow"] body .tb-right { gap:8px; }
-html[data-theme-style="flow"] body .flow-ai-toggle { height:36px;display:flex;align-items:center;gap:5px;white-space:nowrap;padding:0 9px;font-size:13px; }
-.flow-ai-toggle svg { width:16px;height:16px; }
+html[data-theme-style="flow"] body .flow-ai-context { height:36px;display:flex;align-items:center;gap:5px;white-space:nowrap;padding:0 9px;font-size:13px; }
+.flow-ai-context svg { width:16px;height:16px;flex:none; }
+#flowAIContext[hidden] { display:none; }
 html[data-theme-style="flow"] body .content main { padding:24px 28px 40px;max-width:1520px;width:100%;margin:0 auto;min-width:0; }
 html[data-theme-style="flow"] body .view>.panel-head { margin-bottom:14px; }
 html[data-theme-style="flow"] body .view h2,html[data-theme-style="flow"] body .cl-titlebox h2 { color:var(--ink);font-size:22px;letter-spacing:0;font-weight:600; }
@@ -153,13 +154,30 @@ html[data-theme-style="flow"] body .flow-fx .panel-header { padding-bottom:8px; 
 .flow-fx-pairs strong { font:700 20px var(--num); }
 .flow-fx-pairs span { color:var(--muted); }
 .flow-fx-pairs b { color:var(--ink-2);font:600 13px var(--num); }
-/* Persistent global AI assistant, backed by the existing agent endpoints. */
-html[data-theme-style="flow"] body .flow-assistant { position:fixed;top:70px;right:18px;bottom:18px;width:min(410px,calc(100vw - 24px));z-index:44;border:1px solid var(--line);background:#fff;border-radius:10px;box-shadow:0 12px 40px #0b143030;overflow:hidden; }
-.flow-assistant[hidden] { display:none; }
+/* Global assistant and its launcher stay together as the page changes. */
+body { --assistant-offset:16px; --assistant-size:48px; }
+.flow-ai-fab {
+  position:fixed;right:max(var(--assistant-offset), env(safe-area-inset-right));
+  bottom:max(var(--assistant-offset), env(safe-area-inset-bottom));z-index:45;
+  width:var(--assistant-size);height:var(--assistant-size);display:grid;place-items:center;
+  padding:0;border:1px solid #ffffff38;border-radius:50%;background:var(--navy-800,#17255a);color:#fff;
+  cursor:pointer;box-shadow:0 4px 16px #0b143040;
+}
+.flow-ai-fab svg { width:25px;height:25px; }
+.flow-ai-fab:hover,.flow-ai-fab[aria-expanded="true"] { background:var(--navy-700,#1f3170); }
+.flow-ai-fab:focus-visible { outline:2px solid #4b73cd;outline-offset:3px; }
+html[data-theme-style="flow"] body .flow-assistant {
+  position:fixed;right:max(var(--assistant-offset), env(safe-area-inset-right));
+  bottom:calc(max(var(--assistant-offset), env(safe-area-inset-bottom)) + var(--assistant-size) + 10px);
+  width:min(410px, calc(100vw - var(--assistant-offset) * 2));
+  height:min(620px, calc(100dvh - max(var(--assistant-offset), env(safe-area-inset-bottom)) - var(--assistant-size) - 78px));
+  z-index:44;border:1px solid var(--line);background:#fff;border-radius:12px;box-shadow:0 12px 40px #0b143030;overflow:hidden;
+}
+.flow-assistant[hidden],.flow-ai-fab[hidden],body:has(#modal.open) .flow-ai-fab { display:none; }
 .flow-assistant .ai-chat-card { height:100%;display:flex;flex-direction:column;padding:0;border:0;box-shadow:none; }
 .flow-assistant .fc-head { padding:18px 35px 12px 16px; }
 .flow-assistant .fc-sub { display:block;font-size:10px;color:var(--muted); }
-.flow-assistant .ai-chat-body { flex:1;max-height:none;min-height:100px;padding:12px; }
+.flow-assistant .ai-chat-body { flex:1;max-height:none;min-height:0;padding:12px; }
 .flow-assistant .ai-sugs { flex:none;padding:8px 12px; }
 .flow-assistant .ai-chat-input { padding:10px;flex:none; }
 .flow-assistant-close { position:absolute;right:8px;top:8px;border:0;background:none;font-size:24px;color:var(--muted);cursor:pointer; }
@@ -280,8 +298,8 @@ html[data-theme-style="flow"] body .cl-tab.active { color:var(--navy-800);border
   html[data-theme-style="flow"] body .tb-search span,html[data-theme-style="flow"] body .tb-search kbd { display:none; }
   html[data-theme-style="flow"] body .tb-search svg { display:block; }
   html[data-theme-style="flow"] body .tb-create { height:32px;padding:0 9px;font-size:12px; }
-  html[data-theme-style="flow"] body .flow-ai-toggle { height:32px;padding:4px 6px;border:0; }
-  html[data-theme-style="flow"] body .flow-ai-toggle span { display:none; }
+  html[data-theme-style="flow"] body .flow-ai-context { height:32px;padding:4px 6px;border:0; }
+  html[data-theme-style="flow"] body .flow-ai-context span { display:none; }
   html[data-theme-style="flow"] body #tbRate { display:none; }
   html[data-theme-style="flow"] body .tb-title { font-size:14px;max-width:100px; }
   html[data-theme-style="flow"] body #sideToggle { width:28px;min-width:28px;height:32px; }
@@ -305,7 +323,7 @@ html[data-theme-style="flow"] body .cl-tab.active { color:var(--navy-800);border
   html[data-theme-style="flow"] body #pfActual { font-size:30px; }
   html[data-theme-style="flow"] body .perf-status-list { grid-template-columns:1fr; }
   html[data-theme-style="flow"] body .perf-team-table :is(td,th) { padding:9px 6px;font-size:11px; }
-  html[data-theme-style="flow"] body .flow-assistant { right:8px;top:64px;bottom:8px; }
+  body { --assistant-offset:12px; }
 }
 @media(prefers-reduced-motion:reduce) { html[data-theme-style="flow"] body * { scroll-behavior:auto;animation:none!important;transition:none!important; } }
 /* Replace the former dashboard's named, flattened grid with the prototype's rows. */

@@ -41,7 +41,9 @@
 
   function renderList(st) {
     const q = (st.query || '').trim().toLowerCase();
-    const opts = Array.from(st.sel.options).filter((o) => !q || (o.text || '').toLowerCase().includes(q));
+    const countryQuery = window.FTWCountry?.key(q);
+    const opts = Array.from(st.sel.options).filter(o => !q || o.text.toLowerCase().includes(q) ||
+      (countryQuery && o.dataset.search?.includes(countryQuery)));
     st.items = opts;
     st.active = opts.length ? 0 : -1;
     const list = st.list;
@@ -98,6 +100,7 @@
     inp.type = 'text';
     inp.autocomplete = 'off';
     inp.spellcheck = false;
+    if (sel.hasAttribute('aria-label')) inp.setAttribute('aria-label',sel.getAttribute('aria-label'));
     inp.title = '输入可筛选选项' + (sel.title ? ' · ' + sel.title : '');
     // 拷贝原 select 的观感（含阶段胶囊配色等主题样式）
     inp.style.font = st.font;
@@ -122,7 +125,17 @@
     inp.addEventListener('click', () => open(state));
     inp.addEventListener('input', () => open(state, inp.value));
     sel.addEventListener('change', sync);
-    inp.addEventListener('blur', () => setTimeout(() => { if(openState!==state)sync(); }, 140));
+    inp.addEventListener('blur', () => {
+      // A complete country name can also be confirmed by leaving the field.
+      if (sel.hasAttribute('data-country-select')) {
+        const region = window.FTWCountry?.resolve(inp.value);
+        if (region && region.label !== sel.value && [...sel.options].some(option => option.value === region.label)) {
+          sel.value = region.label;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      setTimeout(() => { if(openState!==state)sync(); }, 140);
+    });
 
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

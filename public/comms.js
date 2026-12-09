@@ -24,7 +24,6 @@ function bindComms() {
   document.querySelectorAll('#view-comms .subtab').forEach((b) => b.onclick = () => {
     const t = b.dataset.ctab;
     if (t === 'chatlog') { switchView('chatlog'); return; }
-    if (t === 'mail') { switchView('mail'); return; }
     commTab = t; renderComms();
   });
   document.querySelectorAll('#commChannelChips .lf-chip').forEach((c) => c.onclick = () => { commChannelFilter = c.dataset.ch; renderComms(); });

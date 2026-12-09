@@ -3,11 +3,18 @@
 // 支持：PDF / Word(.docx) / Excel(.xlsx, .xls) / TXT / CSV
 // 依赖：mammoth, xlsx, pdf-parse@2.x
 // ============================================================================
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import mammoth from 'mammoth';
 import XLSX from 'xlsx';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PDF_STANDARD_FONTS_URL = pathToFileURL(path.join(__dirname, 'node_modules', 'pdfjs-dist', 'standard_fonts')).href + '/';
+const WORKER_FILE = new URL('./doc-parser-worker.js', import.meta.url);
 const MAX_CHARS = 200000;
+const DEFAULT_PARSE_TIMEOUT_MS = Number(process.env.FTW_PARSE_DOC_TIMEOUT_MS) || 40000;
 
 function clip(s) {
   const t = String(s || '').trim();
@@ -154,7 +161,12 @@ export function positionedPdfText(items, viewport) {
   return lines.join('\n');
 }
 export async function parsePdf(buf) {
-  const task=getDocument({data:new Uint8Array(buf),isEvalSupported:false});
+  const task = getDocument({
+    data: new Uint8Array(buf),
+    isEvalSupported: false,
+    standardFontDataUrl: PDF_STANDARD_FONTS_URL,
+    verbosity: 0,
+  });
   try {
     const pdf=await task.promise, pages=[];
     for(let n=1;n<=pdf.numPages;n++){
@@ -179,4 +191,44 @@ export async function parseDocument(ext, buf) {
   if (e === '.pdf') return await parsePdf(buf);
   if (e === '.doc') throw new Error('旧版 .doc 不支持，请另存为 .docx');
   throw new Error('仅支持 PDF / Word / Excel / TXT / CSV');
+}
+
+// 在独立 worker_threads 中执行文档解析并附加硬超时，避免大 PDF/Excel 卡死主线程事件循环
+export async function parseDocumentIsolated(ext, buf, { timeoutMs = DEFAULT_PARSE_TIMEOUT_MS } = {}) {
+  const e = String(ext || '').toLowerCase();
+  if (e === '.txt' || e === '.csv') {
+    return clip(buf.toString('utf8').replace(/^\uFEFF/, ''));
+  }
+  if (!['.docx', '.xlsx', '.xls', '.pdf'].includes(e)) {
+    if (e === '.doc') throw new Error('旧版 .doc 不支持，请另存为 .docx');
+    throw new Error('仅支持 PDF / Word / Excel / TXT / CSV');
+  }
+  const limit = Math.max(1000, Number(timeoutMs) || DEFAULT_PARSE_TIMEOUT_MS);
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(WORKER_FILE, {
+      workerData: { ext: e, data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) },
+    });
+    let settled = false;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => {
+      worker.terminate().catch(() => {});
+      const err = new Error(`文档解析超时（超过 ${Math.round(limit / 1000)} 秒），请精简文件或拆分后重试`);
+      err.status = 504;
+      finish(err);
+    }, limit);
+    worker.once('message', (msg) => {
+      if (msg && msg.ok) finish(null, msg.text);
+      else finish(new Error((msg && msg.error) || '文档解析失败'));
+    });
+    worker.once('error', (err) => finish(err));
+    worker.once('exit', (code) => {
+      if (!settled) finish(new Error(code ? `文档解析线程异常退出（code ${code}）` : '文档解析未返回结果'));
+    });
+  });
 }

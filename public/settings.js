@@ -17,6 +17,8 @@ applyTheme();
 function renderSettings() {
   const view = $('#view-settings');
   if (!view || typeof currentUser === 'undefined' || !currentUser) return;
+  const actor = currentUser.id;
+  const canAddOrderCategory = ['admin', 'manager'].includes(currentUser.role);
   view.innerHTML = `
     <div class="panel-head row"><h2>设置</h2></div>
 
@@ -31,6 +33,17 @@ function renderSettings() {
         <button class="set-link" id="setAi">🤖 AI 助手接口<span class="muted">Ollama / OpenAI 兼容接口配置</span></button>
         <button class="set-link" id="setUsers">👥 用户与权限<span class="muted">业务员账号管理</span></button>
       </div>
+    </div>
+
+    <div class="card set-card">
+      <div class="card-head"><div class="card-title">订单大类</div></div>
+      <p class="muted">分类用于订单和报价录入，也用于订单分析。</p>
+      <div class="set-row" style="flex-wrap:wrap;gap:6px;padding:8px 0" id="orderCategoryTags" aria-label="现有订单大类"></div>
+      ${canAddOrderCategory ? `<form class="set-row" style="gap:8px" id="addOrderCategory">
+        <input id="newOrderCategory" aria-label="订单大类名称" placeholder="输入新大类名称" style="flex:1;min-width:0" required>
+        <button class="btn-primary" type="submit">新增大类</button>
+      </form>` : '<p class="muted">由管理员或经理维护。</p>'}
+      <div class="muted" id="orderCategoryStatus" role="status"></div>
     </div>
 
     <div class="card set-card">
@@ -62,10 +75,51 @@ function renderSettings() {
   $('#setUsers').onclick = () => openUserMgmt();
   $('#setImpClients').onclick = () => openImportModal('clients');
 
+  const categoryTags = view.querySelector('#orderCategoryTags');
+  const categoryStatus = view.querySelector('#orderCategoryStatus');
+  const categoryForm = view.querySelector('#addOrderCategory');
+  const categoryRules = window.FTWOrderAnalysis;
+  const isCurrent = () => categoryTags.isConnected && currentUser?.id === actor;
+  const refreshCategoryTags = () => {
+    categoryTags.innerHTML = categoryRules.categories.map(name => `<span class="attach-tag">${esc(name)}</span>`).join('');
+  };
+  refreshCategoryTags();
+  categoryForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const input = categoryForm.querySelector('input');
+    const button = categoryForm.querySelector('button');
+    if (button.disabled) return;
+    const name = input.value;
+    if (!categoryRules.validCategoryName(name)) {
+      categoryStatus.textContent = '请输入 1–40 个字符的分类名称，避免使用「待归类」等保留名称。';
+      input.focus();
+      return;
+    }
+    button.disabled = true;
+    input.readOnly = true;
+    categoryStatus.textContent = '正在保存…';
+    try {
+      const response = await api('/api/settings/order-categories', {method: 'POST', body: JSON.stringify({name})});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || '保存失败，请重试。');
+      if (currentUser?.id !== actor) return;
+      applyOrderCategorySettings(result);
+      if (!isCurrent()) return;
+      refreshCategoryTags();
+      input.value = '';
+      categoryStatus.textContent = `已新增「${result.category}」。`;
+    } catch (error) {
+      if (isCurrent()) categoryStatus.textContent = error.name === 'AbortError' ? '请求超时，请重新打开设置核对。' : (error.message || '保存失败，请重试。');
+    } finally {
+      button.disabled = false;
+      input.readOnly = false;
+    }
+  });
+
   // 询盘来源编辑
   let inqSources = [];
+  const wrap = view.querySelector('#inqSrcTags');
   const refreshSrcTags = () => {
-    const wrap = $('#inqSrcTags');
     wrap.innerHTML = inqSources.map((s, i) => `<span class="attach-tag">${esc(s)} <button class="attach-del" data-si="${i}">&times;</button></span>`).join('');
     wrap.querySelectorAll('.attach-del').forEach((b) => b.addEventListener('click', () => {
       inqSources.splice(Number(b.dataset.si), 1);
@@ -75,9 +129,17 @@ function renderSettings() {
   const loadSrc = async () => {
     try {
       const r = await api('/api/settings');
-      if (r.ok) { const s = await r.json(); inqSources = (s.inquirySources || []).slice(); }
-    } catch { inqSources = ['阿里巴巴', '官网', '展会', 'Google', 'LinkedIn', '客户介绍', '其他']; }
-    refreshSrcTags();
+      if (!r.ok) throw new Error('读取设置失败');
+      const settings = await r.json();
+      if (!isCurrent()) return;
+      applyOrderCategorySettings(settings);
+      refreshCategoryTags();
+      inqSources = (settings.inquirySources || []).slice();
+    } catch {
+      if (isCurrent() && !categoryStatus.textContent) categoryStatus.textContent = '暂时无法读取最新分类，请重新打开设置。';
+      inqSources = ['阿里巴巴', '官网', '展会', 'Google', 'LinkedIn', '客户介绍', '其他'];
+    }
+    if (isCurrent()) refreshSrcTags();
   };
   loadSrc();
   $('#inqSrcAdd').onclick = () => {

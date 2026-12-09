@@ -51,7 +51,7 @@
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         setStatus(mask, `正在上传第 ${i + 1}/${files.length} 个文件：${file.name}…`);
-        const created = await apiX('/api/crm-imports', { method:'POST', body: JSON.stringify({ filename:file.name, data:await readData(file) }) });
+        const created = await apiX('/api/crm-imports', { method:'POST', timeout:60000, body: JSON.stringify({ filename:file.name, data:await readData(file) }) });
         const job = await created.json(); if (!created.ok) throw new Error(file.name + '：' + (job.error || '上传失败'));
         jobs.push(job);
       }
@@ -109,7 +109,7 @@
           const sourceId = commitIds[i];
           const sourceDecisions = {};
           rows.filter(r => !r._sourceId || r._sourceId === sourceId).forEach(r => { sourceDecisions[String(r.rowId).split('__').slice(1).join('__') || r.rowId] = decisions[r.rowId]; });
-          const r=await apiX('/api/crm-imports/'+encodeURIComponent(sourceId)+'/commit',{method:'POST',body:JSON.stringify({decisions:sourceDecisions})});
+          const r=await apiX('/api/crm-imports/'+encodeURIComponent(sourceId)+'/commit',{method:'POST',timeout:60000,body:JSON.stringify({decisions:sourceDecisions})});
           const j=await r.json(); if(!r.ok) throw new Error(j.error||'写入失败'); outcomes.push(j.result||{});
         }
         const x = outcomes.reduce((a, o) => { for (const k of ['created','updated','skipped','contacts','inquiries','comms']) a[k] = (a[k] || 0) + (o[k] || 0); return a; }, {});

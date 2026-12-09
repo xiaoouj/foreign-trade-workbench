@@ -24,7 +24,8 @@ const fields = {
     orderNo: '订单号', clientName: '客户', status: '状态', orderCategory: '订单类别',
     owner: '负责人', amount: '金额', currency: '币种', orderDate: '下单日期',
     deliveryDate: '交期', productionProgress: '生产进度', depositPercent: '定金比例',
-    paidPercent: '已收款比例', paymentTerms: '付款方式', items: '产品明细', notes: '备注'
+    paidPercent: '已收款比例', paidAmount: '已收款金额', depositAmount: '约定预付款金额',
+    stage: '商机阶段', probability: '成交概率', paymentTerms: '付款方式', items: '产品明细', notes: '备注'
   },
   quotations: {
     quoteNo: '报价号', clientName: '客户', projectName: '项目', status: '状态',

@@ -78,12 +78,15 @@ function renderPerformance(){
  }else{renderClientChart(months);renderPerfInquiryDistribution();}
  renderPerfDetails(list,deals);
 }
+function perfTeamMembers(deals,months){
+ return allUsers.filter(u=>u.role!=='admin').map(user=>{const list=deals.filter(o=>o.owner===user.id&&months.includes(o.month));return {user,actual:list.reduce((sum,o)=>sum+(o.cny||0),0),target:months.reduce((sum,m)=>sum+(Number(salesConfig.memberTargets?.[user.id]?.[m])||0),0),count:list.length,incomplete:list.some(o=>o.cny==null)};}).sort((a,b)=>b.actual-a.actual);
+}
 function renderPerfTeam(deals){
  const panel=$('#pfTeam');panel.hidden=!perfCompany()||currentUser?.role!=='admin';if(panel.hidden)return;
  const months=periodMonths(perfPeriod);$('#pfTeamMonth').textContent=months[0]+(months.length>1?' 至 '+months.at(-1):'')+' · CNY · 与上方周期一致';
  if(!perfTargetReady||salesConfig.scope!=='company'){$('#pfTeamBody').innerHTML='<div class="empty">正在读取目标…</div>';return;}
  const total=deals.filter(o=>months.includes(o.month)).reduce((sum,o)=>sum+(o.cny||0),0);
- const members=allUsers.filter(u=>u.role!=='admin').map(user=>{const list=deals.filter(o=>o.owner===user.id&&months.includes(o.month));return {user,actual:list.reduce((sum,o)=>sum+(o.cny||0),0),target:months.reduce((sum,m)=>sum+(Number(salesConfig.memberTargets?.[user.id]?.[m])||0),0),count:list.length,incomplete:list.some(o=>o.cny==null)};}).sort((a,b)=>b.actual-a.actual);
+ const members=perfTeamMembers(deals,months);
  $('#pfTeamBody').innerHTML=members.length?`<table class="tbl"><thead><tr><th>业务员</th><th class="r">实绩</th><th class="r hide-m">订单</th><th class="r">目标</th><th class="r">完成率</th></tr></thead><tbody>${members.map(({user,actual,target,count,incomplete})=>`<tr><td><b>${esc(user.name||user.username)}</b></td><td class="r numc"><strong>${fmtMoney(actual)}</strong><span class="share">${total?Math.round(actual/total*100):0}%</span>${incomplete?'<small>部分金额待核对</small>':''}</td><td class="r numc hide-m">${count}</td><td class="r numc">${target?fmtMoney(target):'<span class="unset">未设置</span>'}</td><td class="r">${target?`<span class="rate"><i><em style="width:${Math.min(100,actual/target*100)}%"></em></i><b>${(actual/target*100).toFixed(1)}%</b></span>`:'<span class="unset">未设置</span>'}</td></tr>`).join('')}</tbody></table>`:'<div class="empty">暂无业务员</div>';
 }
 function renderClientChart(months){
@@ -91,10 +94,14 @@ function renderClientChart(months){
  const rows=[...map].sort((a,b)=>b[1]-a[1]).slice(0,10),total=[...map.values()].reduce((a,b)=>a+b,0);
  $('#pfClientChart').innerHTML=rows.length?rows.map(([client,amount])=>`<li><span class="nm" title="${esc(client)}">${esc(client)}</span><span class="v">${fmtMoney(amount)}<span class="share">${total?Math.round(amount/total*100):0}%</span></span><span class="bar"><i style="width:${amount/rows[0][1]*100}%"></i></span></li>`).join(''):'<li style="display:block"><div class="empty">本周期还没有成交订单</div></li>';
 }
-function renderPerfDetails(list,deals){
+function perfDetailData(list,deals){
  const threshold=Math.max(0,Number($('#perfLarge').value)||0),counts=new Map();list.forEach(o=>{if(o.orderNo)counts.set(o.orderNo,(counts.get(o.orderNo)||0)+1);});
  const alerts=o=>[!o.month?'日期缺失或无效':'',o.cny==null?'金额或汇率异常':'',o.deliveryDate&&o.deliveryDate<todayStr()&&!['已发货','已完成','已取消'].includes(o.status)?'交期已过，未发货':'',counts.get(o.orderNo)>1?'疑似重复':''].filter(Boolean);
  const rows=perfCompanySummaryOnly()?[]:[...list,...deals.filter(o=>!o.month)].sort((a,b)=>(b.cny||0)-(a.cny||0));
+ return {threshold,counts,alerts,rows};
+}
+function renderPerfDetails(list,deals){
+ const {threshold,counts,alerts,rows}=perfDetailData(list,deals);
  const n={all:rows.length,big:rows.filter(o=>o.cny>=threshold).length,late:rows.filter(o=>alerts(o).some(a=>a.startsWith('交期'))).length,dup:rows.filter(o=>counts.get(o.orderNo)>1).length};
  const chips=[['all','全部'],['big','大单'],['late','交期已过'],...(n.dup?[['dup','疑似重复']]:[])];
  if(!chips.some(([key])=>key===perfDealFilter))perfDealFilter='all';
@@ -124,6 +131,76 @@ function barH(items, key) {
   }).join('');
 }
 
+
+function performanceReport() {
+ if (!currentUser || !perfTargetReady || window.__crmCoreDataOwner !== currentUser.id || dashStatus(['core']) === 'error'
+     || (!perfCompanySummaryOnly() && (window.__crmInquiryDataOwner !== currentUser.id || dashStatus(['inquiries']) === 'error'))) {
+  toast('业绩数据尚未就绪，请重新加载后导出');
+  return;
+ }
+ const {money,pct}=window.FTWAnalysisPDF;
+ const months=periodMonths(perfPeriod), year=months[0].slice(0,4), deals=combinedDeals();
+ const summaryOnly=perfCompanySummaryOnly(), list=deals.filter(row=>months.includes(row.month));
+ const target=periodTarget(), actual=list.reduce((sum,row)=>sum+(row.cny||0),0);
+ const monthData=perfYearData(), budget=salesConfig.budget?.[year]||{company:0,allocated:0,remaining:0};
+ const {threshold,alerts,rows}=perfDetailData(list,deals);
+ const first=Date.parse(months[0]+'-01T00:00:00+08:00'), [y,m]=months.at(-1).split('-').map(Number);
+ const elapsed=Math.max(0,Math.min(1,(Date.now()-first)/(Date.UTC(y,m,1)-8*3600000-first)));
+ const countField=(field)=>months.reduce((sum,month)=>sum+(salesConfig.actual?.monthly?.[month]?.[field]||0),0);
+ const sections=[{title:'目标与完成进度',columns:['指标','结果'],rows:[
+  ['本期实绩（CNY）',money(actual)],['本期目标（CNY）',target?money(target):'未设置'],
+  ['完成率',pct(actual,target)],['时间进度',pct(elapsed,1)],['按时间进度应完成（CNY）',target?money(target*elapsed):'—'],
+  [actual>=target?'超出目标（CNY）':'距目标差额（CNY）',target?money(Math.abs(actual-target)):'—'],
+  ['本期订单',summaryOnly?countField('count'):list.length],
+  ['金额或汇率待核对',summaryOnly?countField('invalidCount')+countField('fxPendingCount'):list.filter(o=>o.cny==null).length],
+  ['日期异常，未计入期间汇总',summaryOnly?(salesConfig.actual?.undatedCount||0):deals.filter(o=>!o.month).length],
+  [year+' 年公司目标（CNY）',money(budget.company)],['已分配（CNY）',money(budget.allocated)],['剩余可分配（CNY）',money(budget.remaining)]
+ ]}];
+ let cumulativeActual=0,cumulativeTarget=0;
+ sections.push({title:year+' 年月度与累计业绩',
+  bars:{label:'各月实绩 · CNY',rows:monthData.map(row=>[row.k,row.actual,money(row.actual)])},
+  columns:['月份','实绩（CNY）','目标（CNY）','完成率','累计实绩（CNY）','累计目标（CNY）','累计完成率'],
+  rows:monthData.map(row=>{
+   cumulativeActual+=row.actual;
+   cumulativeTarget+=row.target;
+   return [row.k,money(row.actual),money(row.target),pct(row.actual,row.target),money(cumulativeActual),money(cumulativeTarget),pct(cumulativeActual,cumulativeTarget)];
+  })});
+ if (summaryOnly) return {
+  title:'业绩进度', landscape:true, filters:['公司总目标','统计区间 '+months[0]+' 至 '+months.at(-1)],
+  notes:['按下单日期统计生产中及后续订单，金额折合 CNY。公司视图仅提供账号可查看的汇总指标。'], sections
+ };
+ if (perfCompany()) sections.push({title:'业务员业绩',columns:['业务员','实绩（CNY）','订单数','目标（CNY）','完成率','金额待核对'],
+  rows:perfTeamMembers(deals,months).map(({user,actual,target,count,incomplete})=>
+   [user.name||user.username,money(actual),count,target?money(target):'未设置',pct(actual,target),incomplete?'有':'—'])});
+ const customerAmounts=new Map();
+ for (const row of list) if (row.cny!=null) customerAmounts.set(row.client,(customerAmounts.get(row.client)||0)+row.cny);
+ const customers=[...customerAmounts].sort((a,b)=>b[1]-a[1]);
+ const statusCounts=(entries,key)=>{
+  const byStatus=new Map();
+  for (const row of entries) byStatus.set(key(row),(byStatus.get(key(row))||0)+1);
+  return [...byStatus].map(([status,count])=>[status,count,pct(count,entries.length)]);
+ };
+ const week=perfMonthWeeks($('#perfDate').value).find(range=>range.start===$('#pfStatusWeek').value);
+ const statusRows=week?list.filter(row=>orderDateValue(row)>=week.start&&orderDateValue(row)<=week.end):list;
+ sections.push(
+  {title:'客户成交金额 · '+customers.length+' 位',columns:['客户','成交金额（CNY）','金额占比'],
+   rows:customers.map(([name,amount])=>[name,money(amount),pct(amount,actual)])},
+  {title:'订单状态',note:week?week.start+' 至 '+week.end:'所选统计周期',columns:['状态','订单数','占比'],
+   rows:statusCounts(statusRows,row=>row.status||'未设置')},
+  {title:'本周期收到的询盘状态',columns:['当前状态','询盘数','占比'],
+   rows:statusCounts(perfInquiries().filter(row=>months.includes(String(row.receivedAt||'').slice(0,7))),row=>row.status||'新询盘')},
+  {title:'订单明细、大单与异常 · '+rows.length+' 单',
+   note:'大单门槛 '+money(threshold)+' CNY。明细包括所有周期内订单，并列明日期异常的记录。',
+   columns:['订单号','客户','负责人','下单日期','状态','原币金额','折合 CNY','标记'],
+   rows:rows.map(row=>[row.orderNo||row.id,row.client,clientOwnerLabel(row),orderDateValue(row)||'—',row.status,
+    row.amount==null||row.amount===''?'待核对':money(row.amount)+' '+(row.currency||'USD'),money(row.cny),
+    [row.cny!=null&&row.cny>=threshold?'大单':'',...alerts(row)].filter(Boolean).join(' / ')||'—'])}
+ );
+ return {title:'业绩进度',landscape:true,
+  filters:[$('#perfOwner').selectedOptions[0]?.textContent||'个人目标','统计区间 '+months[0]+' 至 '+months.at(-1)],
+  notes:['按下单日期统计生产中及后续订单，金额折合 CNY。成交询盘不重复计入。'],sections};
+}
+window.FTWAnalysisPDF.bind('perfExportPdf', performanceReport);
 
 $('#perfDate').value=todayStr().slice(0,7);
 $('#perfDate').onchange=()=>{if(!$('#perfDate').value)$('#perfDate').value=todayStr().slice(0,7);renderPerformance();};

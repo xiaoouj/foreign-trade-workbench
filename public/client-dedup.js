@@ -70,5 +70,22 @@
     }
     return groups;
   }
-  root.ftwClientDedup = Object.freeze({normalizeName,findGroups});
+  function matchCandidates(company, records) {
+    const full = normalizeName(company), core = nameCore(company);
+    if (!full) return [];
+    return records.flatMap(client => {
+      const name = normalizeName(client.company), key = nameCore(client.company);
+      if (!name) return [];
+      if (name === full) return [{client, score:100}];
+      if (core.length < 3 || key.length < 3) return [];
+      if (key === core) return [{client, score:95}];
+      const short = Math.min(key.length,core.length), long = Math.max(key.length,core.length);
+      const latin = /^[a-z0-9]+$/.test(core+key);
+      if (short >= (latin?4:3) && (key.startsWith(core)||core.startsWith(key))) return [{client, score:70+20*short/long}];
+      if (short < (latin?5:4)) return [];
+      const limit=Math.min(3,Math.max(1,Math.floor(long*0.15))), distance=editDistance(Array.from(core),Array.from(key),limit);
+      return distance<=limit ? [{client,score:65+20*(1-distance/long)}] : [];
+    }).sort((a,b)=>b.score-a.score||String(a.client.company).localeCompare(String(b.client.company),'zh-CN'));
+  }
+  root.ftwClientDedup = Object.freeze({normalizeName,findGroups,matchCandidates});
 })(globalThis);

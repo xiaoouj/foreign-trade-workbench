@@ -231,6 +231,83 @@ function isbCountryLabel(country) {
   $('#isbPager').addEventListener('click',function(e){var b=e.target.closest('button');if(!b||b.disabled)return;page=+b.dataset.p;detail(ALL.filter(function(q){return match(q)}));$('#inqstats-dh').scrollIntoView({block:'start'})});
   var dqT;$('#isbDetailSearch').addEventListener('input',function(e){clearTimeout(dqT);dqT=setTimeout(function(){dq=e.target.value.trim().toLowerCase();page=1;detail(ALL.filter(function(q){return match(q)}))},150)});
 
+  function inquiryReport() {
+    if (!currentUser || window.__crmInquiryDataOwner !== currentUser.id || dashStatus(['inquiries']) === 'error') {
+      toast('询盘数据尚未就绪，请重新加载后导出');
+      return;
+    }
+    const {money, pct} = window.FTWAnalysisPDF;
+    const rows = ALL.filter(q => match(q));
+    const countBy = (items, key) => {
+      const groups = new Map();
+      for (const row of items) {
+        const name = key(row);
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push(row);
+      }
+      return [...groups];
+    };
+    const won = items => cnt(items, q => q.s === '成交');
+    const flowRows = ORDER.map(stage => {
+      const selected = rows.filter(q => q.s === stage);
+      return [stage, selected.length, pct(selected.length, rows.length), money(sumCNY(selected))];
+    });
+    const stagesInQuote = ['已报价','等回复','谈判中','成交','输单'];
+    const quoteCount = cnt(rows, q => stagesInQuote.includes(q.s));
+    const sourceRows = countBy(ALL.filter(q => match(q,'src')), q => q.srcN)
+      .map(([name, items]) => [name, items.length, won(items), pct(won(items),items.length)])
+      .sort((a,b) => b[1] - a[1]);
+    const ownerRows = countBy(ALL.filter(q => match(q,'o')), q => q.o).map(([key, items]) => {
+      const pending = cnt(items, q => ACTIVE.includes(q.s)), late = cnt(items, q => q.late);
+      return [ownerLabel(key),items.length,pending,pct(pending,items.length),won(items),pct(won(items),items.length),
+        late,pct(pending-late,pending),money(sumCNY(items.filter(q=>q.s==='成交')))];
+    }).sort((a,b) => b[1] - a[1]);
+    const countryRows = countBy(ALL.filter(q => match(q,'k')), q => q.kc)
+      .map(([name, items]) => [name, items.length, Object.keys(aliasCount[name] || {}).join(' / ') || '—'])
+      .sort((a,b) => b[1]-a[1]);
+    const monthly = new Map(countBy(ALL.filter(q => match(q, 'm') && analyticsValidDate(q.d)), q => q.d.slice(0,7)));
+    if (F.y) for (let i=1;i<=12;i++) {
+      const month = F.y + '-' + String(i).padStart(2,'0');
+      if (!monthly.has(month)) monthly.set(month, []);
+    }
+    const monthRows = [...monthly].sort(([a],[b])=>a.localeCompare(b))
+      .map(([month, items])=>[month,items.length,won(items),pct(won(items),items.length)]);
+    const inquire = rows.slice().sort((a,b) => b.d.localeCompare(a.d) || a.c.localeCompare(b.c,'zh-CN'));
+    return {
+      title: '询盘分析', landscape: true,
+      filters: Object.values(SEL).map(id => {
+        const select = $(id);
+        return select.selectedOptions[0]?.textContent || select.options[0]?.textContent;
+      }),
+      notes: ['按收到询盘日期统计当前账号可见记录。明细包含上方筛选内所有询盘。', '预计金额缺少有效汇率时，折合金额显示待核对，汇总只计入可折算金额。'],
+      sections: [
+        {title:'指标概览',columns:['指标','结果'],rows:[
+          ['筛选询盘 / 可见总数',rows.length+' / '+ALL.length],
+          ['推进中',cnt(rows,q=>ACTIVE.includes(q.s))],
+          ['推进中预计金额（CNY）',money(sumCNY(rows.filter(q=>ACTIVE.includes(q.s))))],
+          ['成交',won(rows)], ['整体成交率',pct(won(rows),rows.length)],
+          ['跟进逾期',cnt(rows,q=>q.late)], ['数据待完善',cnt(rows,q=>q.iss.some(i=>i!=='跟进逾期'))],
+          ['已关闭',cnt(rows,q=>CLOSED.includes(q.s))]
+        ]},
+        {title:'询盘流向与阶段转化',
+          note:'按页面阶段口径，报价转化 '+pct(won(rows),quoteCount)+'（'+won(rows)+' / '+quoteCount+'），有效转化 '+pct(won(rows),rows.length-cnt(rows,q=>q.s==='无效'))+'。',
+          bars:{label:'各阶段询盘数',rows:flowRows.filter(r=>r[1]).map(r=>r.slice(0,2))},
+          columns:['阶段','询盘数','占比','预计金额（CNY）'],rows:flowRows},
+        {title:'月度询盘与成交',note:'保留其他筛选，展示所选年份或所有有数据的月份。',
+          columns:['月份','收到询盘','其中已成交','成交率'],rows:monthRows},
+        {title:'来源转化',note:'对比各来源，保留其他筛选。',columns:['来源','询盘数','成交数','成交率'],rows:sourceRows},
+        {title:'业务员跟进',note:'对比各负责人，保留其他筛选。',
+          columns:['负责人','询盘数','推进中','推进率','成交数','成交率','逾期','按时跟进率','成交金额（CNY）'],rows:ownerRows},
+        {title:'国家 / 市场',note:'比较所有匹配市场，保留其他筛选。',columns:['国家 / 市场','询盘数','名称别写'],rows:countryRows},
+        {title:'询盘明细与跟进提醒 · '+inquire.length+' 条',
+          columns:['客户','产品','国家','来源','收到日期','负责人','状态','原币金额','折合 CNY','下次跟进 / 提醒'],
+          rows:inquire.map(q=>[q.c,q.p||'—',q.kc,q.srcN,q.d||'—',ownerLabel(q.o),q.s,q.a==null?'未报价':money(q.a)+' '+q.cur,
+            q.a==null?'—':money(q.cny),[q.nf,...q.iss.map(issue=>issue==='跟进逾期'?'逾期 '+q.late+' 天':issue)].filter(Boolean).join(' / ')||'—'])}
+      ]
+    };
+  }
+  window.FTWAnalysisPDF.bind('isbExportPdf', inquiryReport);
+
   $('#isbExport').addEventListener('click',function(){
     var R=ALL.filter(function(q){return match(q)}),head=['客户','产品','国家','来源','收到日期','负责人','状态','金额','币种','提醒'];
     var csv=[head].concat(R.map(function(q){return [q.c,q.p,q.kc,q.srcN,q.d,q.o,q.s,q.a==null?'':q.a,q.cur,q.iss.join('；')]})).map(function(r){return r.map(function(v){return '"'+String(v).replace(/^[=+@\-\t\r]/,m=>"'"+m).replace(/"/g,'""')+'"'}).join(',')}).join('\n');

@@ -98,4 +98,40 @@ test('chat-sync WhatsApp: phone-based binding, @lid customerId binding, group sk
   // 4155550199 与 +1 415-555-0199 后8位一致 -> 命中 phone
   assert.equal(m4.client.id, 'c_phone');
   assert.equal(m4.matchType, 'phone');
+
+  // 5) 手动绑定无任何外部标识（customerId/imInquiryId/phone 均为空）-> clientId 兜底必成
+  store.inquiries.push({ id: 'iq_manual', clientId: 'c_phone', product: 'Conveyor', status: '已报价', owner: 'u_admin', updatedAt: 100 });
+  const bNoExt = await call('/api/chat-sync/bind', 'POST', {
+    channel: 'whatsapp', clientId: 'c_phone', customerId: '', imInquiryId: '', buyer: { name: 'Mr. Satish Nair', phone: '' },
+  });
+  assert.equal(bNoExt.ok, true);
+  assert.equal(bNoExt.binding.externalType, 'clientId');
+  assert.equal(bNoExt.binding.externalKey, 'client:c_phone');
+  assert.equal(bNoExt.inquiries.length, 1);
+
+  // 6) 同时带 @c.us customerId 与 phone 绑定后，仅凭 phone 或仅凭 customerId 均可命中
+  const bCus = await call('/api/chat-sync/bind', 'POST', {
+    channel: 'whatsapp', clientId: 'c_phone', customerId: '14155550199@c.us', imInquiryId: '', buyer: { name: 'Pre Existing', phone: '14155550199' },
+  });
+  assert.equal(bCus.binding.externalType, 'customerId');
+  assert.equal(bCus.binding.externalKey, '14155550199@c.us');
+  const m5ByPhoneOnly = await call('/api/chat-sync/match', 'POST', {
+    channel: 'whatsapp', customerId: '', buyer: { name: 'Other', phone: '4155550199' },
+  });
+  assert.equal(m5ByPhoneOnly.matched, true);
+  assert.equal(m5ByPhoneOnly.matchType, 'binding');
+  assert.equal(m5ByPhoneOnly.client.id, 'c_phone');
+
+  // 7) header 兜底标识（wa-header:...）绑定与再次匹配
+  const bHdr = await call('/api/chat-sync/bind', 'POST', {
+    channel: 'whatsapp', clientId: 'c_phone', customerId: 'wa-header:Mr. Satish Nair', imInquiryId: '', buyer: { name: 'Mr. Satish Nair', phone: '' },
+  });
+  assert.equal(bHdr.binding.externalType, 'customerId');
+  assert.equal(bHdr.binding.externalKey, 'wa-header:Mr. Satish Nair');
+  const m6ByHdr = await call('/api/chat-sync/match', 'POST', {
+    channel: 'whatsapp', customerId: 'wa-header:Mr. Satish Nair', buyer: { name: 'Mr. Satish Nair', phone: '' },
+  });
+  assert.equal(m6ByHdr.matched, true);
+  assert.equal(m6ByHdr.matchType, 'binding');
+  assert.equal(m6ByHdr.client.id, 'c_phone');
 });

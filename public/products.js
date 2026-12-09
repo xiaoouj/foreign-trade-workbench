@@ -1,7 +1,8 @@
 // 产品档案、图文浏览与报价选品复用系统的登录权限。
 let products = [];
 const catalogState = { page:1, pageSize:10, q:'', categoryGroup:'', subcategory:'', status:'', incomplete:'', industry:'', unit:'', priceMode:'', layout:'list', selected:new Set(), request:0, canManage:false, data:null };
-let catalogSearchTimer;
+let catalogSearchTimer, catalogLoad;
+let catalogOwner;
 const catalogNumber = value => value == null || value === '' ? '未填写' : Number(value).toLocaleString('zh-CN',{maximumFractionDigits:4});
 const catalogCategoryLabel = p => [p.categoryGroup || p.category, p.subcategory].filter(Boolean).join(' / ');
 const catalogKnownGroups = () => catalogState.data?.categoryGroups
@@ -22,7 +23,7 @@ function bindCatalogImages(host) { host.querySelectorAll('[data-catalog-image]')
 function catalogShell() {
   const sec=document.getElementById('view-products');if(!sec||sec.querySelector('#catalogProducts'))return sec;
   sec.innerHTML=`<div class="catalog-workspace" id="catalogWorkspace"><div class="catalog-main"><div class="sales-page-heading catalog-heading"><div><h2>产品库</h2><p>统一管理产品资料、技术参数、图片及历史报价，支持快速查找和用于报价</p></div><div class="sales-actions"><button type="button" class="btn-ghost" id="catalogAddGroup" hidden>＋ 新建大类</button><button type="button" class="btn-primary" id="productAdd">＋ 新增产品</button></div></div><div class="catalog-kpis" id="catalogStats"></div><nav id="catalogCategories" class="catalog-categories" aria-label="产品分类快捷筛选"></nav>
-  <div class="sales-card" id="catalogProducts"><div class="sales-filters catalog-filters catalog-toolbar"><input id="productSearch" placeholder="搜索名称 / 型号 / 编码" aria-label="搜索产品"><select id="catalogCategory" aria-label="产品大类" data-no-combo></select><select id="catalogSubcategory" aria-label="产品细分类" data-no-combo hidden></select><select id="catalogStatusFilter" aria-label="产品状态" data-no-combo><option value="">全部状态</option><option>在用</option><option>待完善</option><option>停用</option></select><select id="catalogIndustry" aria-label="应用行业" data-no-combo></select><button type="button" class="btn-ghost" id="catalogMoreFilters" aria-expanded="false">${catalogIcon('filter')}更多筛选</button><button type="button" class="btn-ghost" id="catalogReset">重置</button><div class="catalog-view-toggle" role="group" aria-label="浏览方式"><button type="button" id="catalogListView" aria-label="列表视图">${catalogIcon('list')}</button><button type="button" id="catalogGridView" aria-label="卡片视图">${catalogIcon('categories')}</button></div><button type="button" class="btn-ghost" id="catalogExport">${catalogIcon('download')}导出</button><span id="catalogColumnTools" class="catalog-column-tools"></span></div>
+  <div class="sales-card" id="catalogProducts"><div class="sales-filters catalog-filters catalog-toolbar"><input id="productSearch" placeholder="搜索名称 / 型号 / 编码" aria-label="搜索产品"><select id="catalogCategory" aria-label="产品大类" data-no-combo><option value="">全部大类</option></select><select id="catalogSubcategory" aria-label="产品细分类" data-no-combo hidden></select><select id="catalogStatusFilter" aria-label="产品状态" data-no-combo><option value="">全部状态</option><option>在用</option><option>待完善</option><option>停用</option></select><select id="catalogIndustry" aria-label="应用行业" data-no-combo><option value="">全部应用行业</option></select><button type="button" class="btn-ghost" id="catalogMoreFilters" aria-expanded="false">${catalogIcon('filter')}更多筛选</button><button type="button" class="btn-ghost" id="catalogReset">重置</button><div class="catalog-view-toggle" role="group" aria-label="浏览方式"><button type="button" id="catalogListView" aria-label="列表视图">${catalogIcon('list')}</button><button type="button" id="catalogGridView" aria-label="卡片视图">${catalogIcon('categories')}</button></div><button type="button" class="btn-ghost" id="catalogExport">${catalogIcon('download')}导出</button><span id="catalogColumnTools" class="catalog-column-tools"></span></div>
   <div class="catalog-advanced" id="catalogAdvanced" hidden><label id="catalogIncompleteLabel"><input id="catalogIncomplete" type="checkbox">资料未完整</label><label>计价单位 <select id="catalogUnit" data-no-combo></select></label><label>价格 <select id="catalogPriceMode" data-no-combo><option value="">全部价格资料</option><option value="history">有可见历史价格</option><option value="manual">已设置参考价</option><option value="missing">暂无可见价格</option></select></label></div>
   <div class="catalog-bulk" id="catalogBulk" hidden></div><div id="catalogMessage" role="status"></div><div class="table-wrap catalog-table"><table class="data-table" data-column-toolbar="#catalogColumnTools"><thead id="catalogHead"></thead><tbody id="productBody"></tbody></table></div><div id="catalogCards" class="catalog-product-cards" hidden></div><div class="catalog-footer"><span class="muted" id="catalogCount"></span><div class="pagination" id="catalogPager"></div><label class="catalog-page-size"><select id="catalogPageSize" aria-label="每页产品数量" data-no-combo><option value="10">10 条/页</option><option value="25">25 条/页</option><option value="50">50 条/页</option></select></label><label class="catalog-page-jump">跳至 <input id="catalogPageJump" type="number" min="1" aria-label="跳转到页码"> 页</label></div></div></div><aside id="catalogDrawer" class="catalog-drawer" aria-label="产品详情" hidden></aside></div>`;
   sec.querySelector('#productAdd').onclick=()=>openProductModal();
@@ -58,12 +59,51 @@ function renderCatalogCategories(sec,data) {
   sec.querySelectorAll('[data-category-image-edit]').forEach(b=>b.onclick=e=>{e.stopPropagation();const category=categories.find(item=>item.name===b.dataset.categoryImageEdit);if(category)openCatalogCategorySettings(category);});
   bindCatalogImages(sec.querySelector('#catalogCategories'));
 }
+function cancelCatalogLoad() {
+  clearTimeout(catalogSearchTimer);
+  catalogState.request++;
+  catalogLoad?.abort();
+  catalogLoad=null;
+}
+async function refreshCatalogPrices(sec,data,signal,isCurrent) {
+  const params = new URLSearchParams();
+  for (const product of data.items) {
+    if (product.displayPrice && !/^(CNY|RMB)$/i.test(product.displayPrice.currency)) params.append('id',product.id);
+  }
+  if (!params.has('id')) return;
+  try {
+    const response = await catalogApi('/api/products/catalog-prices?'+params,{signal});
+    if (!isCurrent()) return;
+    const prices = new Map(response.items.map(product=>[product.id,product.displayPrice]));
+    const updated = new Map();
+    for (const product of data.items) {
+      const price = prices.get(product.id);
+      if (!price) continue;
+      product.displayPrice=price;
+      updated.set(product.id,product);
+    }
+    for (const node of sec.querySelectorAll('[data-catalog-item]')) {
+      const product=updated.get(node.dataset.catalogItem);
+      if (!product) continue;
+      node.querySelector('.catalog-list-price').innerHTML=catalogUnitPrice(product);
+      const compact=node.querySelector('[data-catalog-compact-price]');
+      if (compact) compact.innerHTML=catalogUnitPrice(product,true);
+    }
+  } catch { /* Keep original prices usable while historical rates are unavailable. */ }
+}
 async function loadProducts() {
-  const sec=catalogShell();if(!sec||!currentUser)return;const version=++catalogState.request,uid=currentUser.id;sec.querySelector('#catalogMessage').textContent='加载中…';
+  if (!currentUser || !document.getElementById('view-products')?.classList.contains('active')) return;
+  const sec=catalogShell();
+  cancelCatalogLoad();
+  const controller = catalogLoad = new AbortController();
+  const version=catalogState.request, uid=catalogOwner=currentUser.id;
+  const isCurrent = ()=>version===catalogState.request && uid===currentUser?.id;
+  sec.querySelector('#catalogMessage').textContent='加载中…';
   try {
     const params = catalogParams();
-    params.set('priceDisplay', 'cny');
-    const data=await catalogApi('/api/products/catalog?'+params);if(version!==catalogState.request||uid!==currentUser?.id)return;
+    params.set('priceDisplay','original');
+    const data=await catalogApi('/api/products/catalog?'+params,{signal:controller.signal});
+    if (!isCurrent()) return;
     catalogState.page=data.page;catalogState.canManage=!!data.canManage;catalogState.data=data;
     sec.querySelector('#catalogAddGroup').hidden=!catalogState.canManage;
     sec.querySelector('#catalogMessage').textContent='';
@@ -78,7 +118,15 @@ async function loadProducts() {
     sec.querySelector('#catalogStatusFilter').value=catalogState.status;sec.querySelector('#catalogPriceMode').value=catalogState.priceMode;sec.querySelector('#catalogPageSize').value=String(catalogState.pageSize);sec.querySelector('#catalogPageJump').max=data.pages;sec.querySelector('#catalogPageJump').value='';
     const stats=data.stats;sec.querySelector('#catalogStats').innerHTML=[['产品总数',stats.total,'box'],['在用产品',stats.active,'check'],['待完善',stats.pending,'clock'],['产品大类',stats.categoryGroups??FTWProductTaxonomy.groups.length,'categories']].map(([label,n,icon])=>`<div class="catalog-stat"><span class="catalog-stat-icon ${icon}">${catalogIcon(icon)}</span><section><span>${label}</span><strong>${n.toLocaleString()}</strong></section></div>`).join('');
     renderCatalogCategories(sec,data);products=data.items;renderCatalogProducts(sec,data);sec.querySelector('#catalogCount').textContent=data.total?`共 ${data.total.toLocaleString()} 条 · 显示 ${(data.page-1)*data.pageSize+1}–${Math.min(data.page*data.pageSize,data.total)}`:'暂无匹配记录';catalogPager(sec.querySelector('#catalogPager'),data,page=>{catalogState.page=page;loadProducts();});renderCatalogBulk();
-  }catch(error){if(version!==catalogState.request||uid!==currentUser?.id)return;sec.querySelector('#catalogMessage').innerHTML=`<div class="catalog-error">${esc(error.message)} <button type="button" class="btn-ghost btn-mini" id="catalogRetry">重试</button></div>`;sec.querySelector('#catalogRetry').onclick=loadProducts;}
+    await refreshCatalogPrices(sec,data,controller.signal,isCurrent);
+  }catch(error){
+    if(!isCurrent())return;
+    const context = catalogState.data ? '更新失败，保留上次加载的产品。' : '产品库暂时加载失败。';
+    sec.querySelector('#catalogMessage').innerHTML=`<div class="catalog-error">${context} ${esc(error.message)} <button type="button" class="btn-ghost btn-mini" id="catalogRetry">重试</button></div>`;
+    sec.querySelector('#catalogRetry').onclick=loadProducts;
+  }finally{
+    if (catalogLoad===controller) catalogLoad=null;
+  }
 }
 window.loadProducts=loadProducts;
 function openCatalogGroupModal() {
@@ -187,7 +235,8 @@ function catalogUnitPrice(p, compact = false) {
   const format = (min, max) => catalogNumber(min) + (max != null && min !== max ? '–' + catalogNumber(max) : '');
   const original = format(row.price, row.max) + ' ' + (row.currency || '币种未识别');
   const unit = row.unit ? ' / ' + esc(row.unit) : '';
-  const amount = row.cny == null ? esc(original) : '¥' + format(row.cny, row.cnyMax);
+  const baseCny = /^(CNY|RMB)$/i.test(row.currency);
+  const amount = row.cny == null && !baseCny ? esc(original) : '¥' + format(row.cny ?? row.price, row.cnyMax ?? row.max);
   const reasons = { currency: '币种未识别', date: '缺少有效的价格日期', missing: '未找到历史汇率', unavailable: '历史汇率暂不可用' };
   if (compact) return `<strong class="catalog-compact-price" title="${esc(reasons[row.fxStatus] || '')}">${amount}${unit}${row.fxStatus ? ' · 原价' : ''}</strong>`;
   const source = [row.kind, row.date].filter(Boolean).join(' · ');
@@ -209,7 +258,7 @@ function catalogCostCell(p) {
   return `<span>${sym}${num}</span>${cur!=='CNY'?`<small>${esc(cur)}</small>`:''}${date}`;
 }
 function catalogCompleteness(p) {const n=Number(p.completeness)||0;return `<span class="catalog-completeness-label">资料 ${n}%</span><span class="catalog-completeness-track"><i style="width:${Math.min(100,Math.max(0,n))}%"></i></span>`;}
-function catalogProductInfo(p) {return `<button type="button" class="catalog-product-info" data-product-detail="${esc(p.id)}">${catalogThumbnail(p)}<span><b title="${esc(p.name)}">${esc(p.name)}</b><small>${esc(p.code||'编码待补充')}</small>${catalogUnitPrice(p,true)}${p.tags?.length?`<span class="catalog-tags">${p.tags.slice(0,3).map(t=>`<span>${esc(t)}</span>`).join('')}</span>`:''}</span></button>`;}
+function catalogProductInfo(p) {return `<button type="button" class="catalog-product-info" data-product-detail="${esc(p.id)}">${catalogThumbnail(p)}<span><b title="${esc(p.name)}">${esc(p.name)}</b><small>${esc(p.code||'编码待补充')}</small><span data-catalog-compact-price>${catalogUnitPrice(p,true)}</span>${p.tags?.length?`<span class="catalog-tags">${p.tags.slice(0,3).map(t=>`<span>${esc(t)}</span>`).join('')}</span>`:''}</span></button>`;}
 function renderCatalogProducts(sec,data) {
   const columns=[...(catalogState.canManage?[['check','<input type="checkbox" id="catalogSelectAll" aria-label="选择本页产品">']]:[]),['name','产品信息'],['category','分类'],['model','型号 / 规格'],['parameters','核心参数'],['price','单价（人民币）'],['cost','采购成本价'],['completeness','资料状态'],['status','状态'],['ops','操作']];
   sec.querySelector('#catalogHead').innerHTML='<tr>'+columns.map(([key,label])=>`<th data-col="${key}">${label}</th>`).join('')+'</tr>';
@@ -427,4 +476,24 @@ window.openQuoteProductPicker = function(row) {
   }catch(error){toast(error.message);}};
   host.querySelector('#qtPickerSearch').oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>load(),220);};load();
 };
-window.onViewActivated=(function(original){return function(view){if(typeof original==='function')original(view);if(view==='products')loadProducts();else window.closeCatalogDrawer?.(false);};})(window.onViewActivated);
+document.addEventListener('ftw:session-change',()=>{
+  if (!catalogOwner || catalogOwner===window.__ftwNoticeUser?.id) return;
+  cancelCatalogLoad();
+  window.closeCatalogDrawer?.(false);
+  catalogOwner=null;
+  catalogState.data=null;
+  catalogState.canManage=false;
+  catalogState.selected.clear();
+  catalogState.page=1;
+  for (const key of ['q','categoryGroup','subcategory','status','industry','unit','priceMode']) catalogState[key]='';
+  catalogState.incomplete=false;
+  products=[];
+  document.getElementById('view-products')?.replaceChildren();
+});
+window.onViewActivated=(function(original){
+ return function(view){
+  if(typeof original==='function')original(view);
+  if(view==='products')loadProducts();
+  else {cancelCatalogLoad();window.closeCatalogDrawer?.(false);}
+ };
+})(window.onViewActivated);

@@ -1647,3 +1647,12 @@ body.inq-detail-expanded #view-enquiry .inq-page-head{display:none}
 html body #modal .modal-box.modal-box--inq-expanded{width:min(1600px,100%);max-width:100%;height:calc(100dvh - 40px);max-height:calc(100dvh - 40px)}
 @media(max-width:800px){#inqDetailPanel.is-expanded .inq-detail-body{display:block}#inqDetailPanel.is-expanded .inq-original-card{margin-top:16px}}
 @media(max-width:600px){#inqDetailPanel.is-expanded{inset:78px 8px 8px}#inqDetailPanel.is-expanded .inq-detail-head h3{font-size:18px}#inqDetailPanel.is-expanded .inq-detail-tabs{justify-content:space-between;gap:0}#inqDetailPanel.is-expanded .inq-detail-tabs button{font-size:11px}#inqDetailPanel.is-expanded .inq-detail-actions .btn-primary,#inqDetailPanel.is-expanded .inq-detail-actions .btn-ghost{min-width:0;flex:1}html body #modal .modal-box.modal-box--inq-expanded{width:100%;height:calc(100dvh - 16px);max-height:calc(100dvh - 16px)}}
+
+.order-payment-control { min-width:0; margin:0; padding:0; border:0; }
+.order-payment-control legend { padding:0 0 4px; }
+.order-payment-control > select,.order-payment-control [data-payment-amount] input { width:100%; }
+.order-payment-control [hidden] { display:none!important; }
+.ai-order-client-matches { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.ai-order-client-matches:empty { display:none; }
+.ai-order-client-matches button { white-space:normal; overflow-wrap:anywhere; text-align:left; }
+#aiOrderClientHint { margin:6px 0 0; }

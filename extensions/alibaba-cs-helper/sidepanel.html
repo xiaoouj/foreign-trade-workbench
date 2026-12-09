@@ -3,21 +3,22 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>阿里客服读取器 · 外贸人工作台</title>
+  <title>外贸助手 · 聊天同步</title>
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="logo">阿</div>
+      <div class="logo" id="brandLogo">外</div>
       <div>
-        <h1>阿里客服助手</h1>
-        <p>客户匹配 · 进度同步 · AI 建档</p>
+        <h1>外贸助手</h1>
+        <p id="brandSub">阿里客服 / WhatsApp 聊天同步</p>
       </div>
     </div>
     <div class="top-actions">
       <span id="statusBadge" class="badge badge-gray">等待读取</span>
-      <button id="refreshBtn" class="btn btn-primary" title="重新读取当前页面">刷新</button>
+      <button id="refreshBtn" class="btn btn-primary" title="重新读取当前会话">刷新</button>
+      <button id="drawerCloseBtn" class="btn btn-sm hidden" type="button" title="收起抽屉">✕</button>
     </div>
   </header>
 
@@ -28,6 +29,7 @@
         <span id="wbUserLabel" class="wb-user"></span>
       </div>
       <div class="actions">
+        <button id="wbOptionsBtn" class="btn btn-sm" type="button" title="翻译与 AI 设置（WhatsApp）">翻译设置</button>
         <button id="wbOpenBtn" class="btn btn-sm btn-ghost" type="button" title="打开工作台">工作台 ↗</button>
         <button id="wbToggleBtn" class="btn btn-sm" type="button">连接设置</button>
       </div>
@@ -39,7 +41,7 @@
       </div>
       <div class="crm-field">
         <label>备用隧道地址（内网不通时自动切换）</label>
-        <input id="wbFallbackInput" class="crm-input" placeholder="如 https://crm.example.com（选填）" />
+        <input id="wbFallbackInput" class="crm-input" placeholder="如 https://crm.yourdomain.com（选填）" />
       </div>
       <div id="wbLoginBox" class="hidden">
         <div class="crm-grid">
@@ -54,7 +56,7 @@
         </div>
         <div class="actions">
           <button id="wbLoginBtn" class="btn btn-sm btn-primary" type="button">登录工作台</button>
-          <span class="muted">若已在浏览器登录工作台，点“重连检测”即可自动识别。</span>
+          <span class="muted">若已在浏览器登录工作台，点“保存地址并重连”即可自动识别。</span>
         </div>
       </div>
       <div class="actions">
@@ -67,29 +69,36 @@
   <main id="main">
     <section id="emptyState" class="empty">
       <div class="empty-icon">💬</div>
-      <h2>请在阿里客服聊天页打开</h2>
-      <p>支持页面：<code>message.alibaba.com/message/maDetail.htm?imInquiryId=...</code> 以及 <code>onetalk.alibaba.com</code>。</p>
-      <p class="hint">打开客户的询盘详情/聊天窗口后，点右上角「刷新」。</p>
+      <h2 id="emptyTitle">请打开阿里客服或 WhatsApp 聊天</h2>
+      <p id="emptyHint">支持的页面：message.alibaba.com / onetalk.alibaba.com / web.whatsapp.com（WhatsApp 内另带翻译条）。</p>
+      <p class="hint">打开某个客户会话后，点右上角「刷新」。</p>
     </section>
 
     <div id="content" class="content hidden">
       <section class="meta card">
         <div class="meta-row">
           <div class="meta-item">
-            <span class="meta-label">询盘 ID</span>
-            <strong id="inquiryId">—</strong>
+            <span class="meta-label">当前客户</span>
+            <strong id="chatName">—</strong>
           </div>
           <div class="meta-item">
-            <span class="meta-label">消息数</span>
-            <strong id="messageCount">0</strong>
-          </div>
-          <div class="meta-item">
-            <span class="meta-label">最后消息</span>
-            <strong id="lastMessageAt">—</strong>
+            <span class="meta-label" id="chatIdentLabel">会话标识</span>
+            <strong id="chatIdent">—</strong>
           </div>
         </div>
-        <div class="subject" id="subject"></div>
-        <div class="url" id="pageUrl"></div>
+        <div class="url" id="chatUrl"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>聊天统计</h2>
+          <span class="muted" id="statRange"></span>
+        </div>
+        <div class="stat-grid">
+          <div class="stat-box"><b id="statTotal">0</b><span>消息总数</span></div>
+          <div class="stat-box"><b id="statBuyer">0</b><span>客户发来</span></div>
+          <div class="stat-box"><b id="statSeller">0</b><span>我方发出</span></div>
+        </div>
       </section>
 
       <section id="crmCard" class="card crm-card hidden">
@@ -97,10 +106,9 @@
           <h2>工作台客户同步</h2>
           <span id="crmSyncBadge" class="badge badge-gray">检测中</span>
         </div>
-
         <div id="crmNeedLogin" class="muted hidden">请先在上方「连接设置」登录工作台账号，即可自动匹配客户并同步聊天进度。</div>
+        <div id="crmGroupNotice" class="crm-notice hidden">当前是 WhatsApp 群聊，群聊不参与客户进度同步。请选择单个客户会话后再同步。</div>
 
-        <!-- 状态 1：已匹配到工作台客户 -->
         <div id="crmMatched" class="hidden">
           <div class="crm-client-banner">
             <div>
@@ -109,9 +117,7 @@
             </div>
             <span id="crmMatchTypeBadge" class="badge badge-blue">已匹配</span>
           </div>
-
           <div id="crmRecentComm" class="crm-recent hidden"></div>
-
           <div class="crm-grid">
             <div class="crm-field">
               <label>记在业务员名下</label>
@@ -122,12 +128,10 @@
               <select id="crmInquirySelect" class="crm-select"></select>
             </div>
           </div>
-
           <div class="actions">
             <button id="crmAnalyzeSyncBtn" class="btn btn-primary" type="button">✨ AI 提取进度小结</button>
             <button id="crmRebindToggleBtn" class="btn btn-sm" type="button">换绑客户</button>
           </div>
-
           <div id="crmRebindBox" class="crm-subbox hidden" style="margin-top:8px">
             <input id="crmRebindSearch" class="crm-input" placeholder="输入公司名/联系人过滤…" />
             <select id="crmRebindSelect" class="crm-select"></select>
@@ -136,7 +140,6 @@
               <button id="crmRebindCancelBtn" class="btn btn-sm" type="button">取消</button>
             </div>
           </div>
-
           <div id="crmSyncPreview" class="crm-preview hidden">
             <div class="crm-field">
               <label>进度小结（45字内，可修改）</label>
@@ -196,7 +199,6 @@
           </div>
         </div>
 
-        <!-- 状态 2：未匹配到工作台客户（未知客户） -->
         <div id="crmUnmatched" class="hidden">
           <p class="muted" style="margin:0 0 8px">后台未匹配到此客户，你可以关联已有客户，或一键识别信息建档（仅确认后写入）。</p>
           <div id="crmCandidatesWrap" class="hidden">
@@ -216,29 +218,16 @@
           <div class="actions">
             <button id="crmAnalyzeCreateBtn" class="btn btn-primary" type="button">✨ AI 识别并一键建档</button>
           </div>
-
           <div id="crmCreatePreview" class="crm-preview hidden">
             <div class="crm-field">
               <label>客户公司 / 名称 *</label>
               <input id="crmNewCompany" class="crm-input" placeholder="公司名称或买家姓名" />
             </div>
             <div class="crm-grid">
-              <div class="crm-field">
-                <label>联系人</label>
-                <input id="crmNewContact" class="crm-input" />
-              </div>
-              <div class="crm-field">
-                <label>国家</label>
-                <input id="crmNewCountry" class="crm-input" />
-              </div>
-              <div class="crm-field">
-                <label>邮箱</label>
-                <input id="crmNewEmail" class="crm-input" />
-              </div>
-              <div class="crm-field">
-                <label>电话</label>
-                <input id="crmNewPhone" class="crm-input" />
-              </div>
+              <div class="crm-field"><label>联系人</label><input id="crmNewContact" class="crm-input" /></div>
+              <div class="crm-field"><label>国家</label><input id="crmNewCountry" class="crm-input" /></div>
+              <div class="crm-field"><label>邮箱</label><input id="crmNewEmail" class="crm-input" /></div>
+              <div class="crm-field"><label>电话</label><input id="crmNewPhone" class="crm-input" /></div>
             </div>
             <div class="crm-field">
               <label>归属业务员</label>
@@ -247,10 +236,7 @@
             <label class="crm-check"><input id="crmNewInqChk" type="checkbox" checked /> 同时创建询盘 / 商机</label>
             <div id="crmNewInqBox" class="crm-subbox">
               <div class="crm-grid">
-                <div class="crm-field">
-                  <label>需求产品</label>
-                  <input id="crmNewProduct" class="crm-input" placeholder="如：链板输送机" />
-                </div>
+                <div class="crm-field"><label>需求产品</label><input id="crmNewProduct" class="crm-input" placeholder="如：链板输送机" /></div>
                 <div class="crm-field">
                   <label>阶段</label>
                   <select id="crmNewInqStatus" class="crm-select">
@@ -260,24 +246,12 @@
                     <option value="谈判中">谈判中</option>
                   </select>
                 </div>
-                <div class="crm-field">
-                  <label>预计金额</label>
-                  <input id="crmNewAmount" class="crm-input" type="number" min="0" step="0.01" placeholder="选填" />
-                </div>
-                <div class="crm-field">
-                  <label>币种</label>
-                  <input id="crmNewCurrency" class="crm-input" value="USD" />
-                </div>
+                <div class="crm-field"><label>预计金额</label><input id="crmNewAmount" class="crm-input" type="number" min="0" step="0.01" placeholder="选填" /></div>
+                <div class="crm-field"><label>币种</label><input id="crmNewCurrency" class="crm-input" value="USD" /></div>
               </div>
               <div class="crm-grid">
-                <div class="crm-field">
-                  <label>型号 / 规格</label>
-                  <input id="crmNewModel" class="crm-input" />
-                </div>
-                <div class="crm-field">
-                  <label>下次跟进日期</label>
-                  <input id="crmNewNextDate" class="crm-input" type="date" />
-                </div>
+                <div class="crm-field"><label>型号 / 规格</label><input id="crmNewModel" class="crm-input" /></div>
+                <div class="crm-field"><label>下次跟进日期</label><input id="crmNewNextDate" class="crm-input" type="date" /></div>
               </div>
             </div>
             <div class="crm-field">
@@ -286,14 +260,8 @@
             </div>
             <label class="crm-check"><input id="crmNewTaskChk" type="checkbox" /> 同时生成跟进待办</label>
             <div id="crmNewTaskBox" class="crm-grid hidden">
-              <div class="crm-field">
-                <label>待办内容</label>
-                <input id="crmNewTaskAction" class="crm-input" />
-              </div>
-              <div class="crm-field">
-                <label>截止日期</label>
-                <input id="crmNewTaskDue" class="crm-input" type="date" />
-              </div>
+              <div class="crm-field"><label>待办内容</label><input id="crmNewTaskAction" class="crm-input" /></div>
+              <div class="crm-field"><label>截止日期</label><input id="crmNewTaskDue" class="crm-input" type="date" /></div>
             </div>
             <div id="crmNewReplyWrap" class="hidden">
               <div class="section-head" style="margin-bottom:4px">
@@ -317,34 +285,28 @@
         </div>
       </section>
 
-      <section id="buyerCard" class="card buyer-card">
+      <section class="card">
         <div class="section-head">
-          <h2>买家信息</h2>
-          <span id="ownerBadge" class="badge badge-blue">—</span>
+          <h2>客户信息</h2>
+          <span id="buyerTypeBadge" class="badge badge-gray">—</span>
         </div>
         <div class="buyer-head">
           <div class="avatar" id="buyerAvatar">?</div>
           <div class="buyer-title">
             <strong id="buyerName">—</strong>
-            <span id="buyerCountry">—</span>
+            <a id="customerDetailLink" class="link" href="#" target="_blank" rel="noreferrer" style="display:none">客户详情 ↗</a>
           </div>
-          <a id="customerDetailLink" class="link" href="#" target="_blank" rel="noreferrer">客户详情 ↗</a>
         </div>
         <dl class="fields">
-          <div><dt>公司名称</dt><dd id="buyerCompany">—</dd></div>
-          <div><dt>邮箱</dt><dd id="buyerEmail">—</dd></div>
-          <div><dt>注册时间</dt><dd id="buyerRegisteredAt">—</dd></div>
-          <div><dt>买家标签</dt><dd id="buyerTags">—</dd></div>
-          <div><dt>买家特征</dt><dd id="buyerFeatures">—</dd></div>
+          <div data-f="company"><dt>公司</dt><dd id="buyerCompany">—</dd></div>
+          <div data-f="phone"><dt>电话</dt><dd id="buyerPhone">—</dd></div>
+          <div data-f="email"><dt>邮箱</dt><dd id="buyerEmail">—</dd></div>
+          <div data-f="country"><dt>国家</dt><dd id="buyerCountry">—</dd></div>
+          <div data-f="owner"><dt>跟进人</dt><dd id="buyerOwner">—</dd></div>
+          <div data-f="registeredAt"><dt>注册</dt><dd id="buyerRegisteredAt">—</dd></div>
+          <div data-f="tags"><dt>标签</dt><dd id="buyerTags">—</dd></div>
+          <div data-f="features"><dt>特征</dt><dd id="buyerFeatures">—</dd></div>
         </dl>
-      </section>
-
-      <section id="conversationCard" class="card hidden">
-        <div class="section-head">
-          <h2>会话列表</h2>
-          <span id="conversationCount" class="muted"></span>
-        </div>
-        <div id="conversationList" class="conv-list"></div>
       </section>
 
       <section class="card">
@@ -358,7 +320,7 @@
       <section class="card actions-card">
         <div class="section-head">
           <h2>导出与诊断</h2>
-          <span class="muted">支持本地复制 JSON</span>
+          <span class="muted">本地复制，不上传</span>
         </div>
         <div class="actions">
           <button id="copyJsonBtn" class="btn" type="button">复制 JSON</button>
@@ -371,7 +333,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-
   <script src="sidepanel.js"></script>
 </body>
 </html>
