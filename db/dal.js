@@ -8,6 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import {stateKey} from '../client-identity.js';
 
 const DATA_DIR = process.env.FTW_DATA_DIR ? path.resolve(process.env.FTW_DATA_DIR) : path.join(process.cwd(), 'data');
 
@@ -28,8 +29,8 @@ const AI_DEFAULT = {
 // 每个数组集合：fields=列名；int/dec/date/bool/json/text=特殊类型列（其余按字符串 TEXT 处理）
 const ARRAYS = {
   clients: {
-    fields: ['id', 'company', 'country', 'contactName', 'stage', 'contactEmail', 'contactPhone', 'source', 'annualValue', 'nextFollowUp', 'notes', 'owner', 'ownerName', 'createdAt', 'updatedAt'],
-    int: ['createdAt', 'updatedAt'],
+    fields: ['id', 'clientCode','originalCreatedAt','codeDatePending','codeAliases','company', 'country', 'contactName', 'stage', 'contactEmail', 'contactPhone', 'source', 'annualValue', 'nextFollowUp', 'notes', 'owner', 'ownerName', 'createdAt', 'updatedAt'],
+    int: ['createdAt', 'updatedAt','originalCreatedAt'], bool:['codeDatePending'], json:['codeAliases'],
   },
   contacts: {
     fields: ['id', 'clientId', 'name', 'role', 'title', 'phone', 'email', 'isPrimary', 'notes', 'owner', 'createdAt', 'updatedAt'],
@@ -83,13 +84,14 @@ const ARRAYS = {
   'chat-bindings': { generic: true },
 };
 
-const KV = ['settings', 'ai-config', 'mail', 'mail-sent', 'notifications', 'system-notices'];
+const KV = [stateKey,'settings', 'ai-config', 'mail', 'mail-sent', 'notifications', 'system-notices'];
 const OBJECTS = ['users', 'sales'];
 
 const tableOf = (base) => base.replace(/-/g, '_');
 
 // ---------- DDL 生成 ----------
 function colType(key, desc) {
+  if (key === 'clientCode') return 'VARCHAR(15) DEFAULT NULL';
   if (desc.int && desc.int.includes(key)) return 'BIGINT DEFAULT NULL';
   if (desc.dec && desc.dec.includes(key)) return 'DECIMAL(18,2) DEFAULT NULL';
   if (desc.date && desc.date.includes(key)) return 'DATE DEFAULT NULL';
@@ -249,11 +251,13 @@ export async function initDAL() {
       if (!itemColumns.length) await pool.query('ALTER TABLE `orders` ADD COLUMN `items` JSON NULL');
     } catch (error) { error.orderItemsMigration = true; throw error; }
     try {
-      for (const [table,columns] of Object.entries({orders:{inquiryId:'TEXT',orderCategory:'TEXT',orderFx:'JSON',productionProgress:'DECIMAL(5,2)',depositPercent:'DECIMAL(5,2)',paidPercent:'DECIMAL(5,2)',depositAmount:'DECIMAL(18,2)',paidAmount:'DECIMAL(18,2)',stage:'TEXT',probability:'DECIMAL(5,2)'},quotations:{orderCategory:'TEXT',depositPercent:'DECIMAL(5,2)',tradeTerms:'TEXT',revisionHistory:'JSON'},inquiries:{stageLog:'JSON',lastStageReason:'TEXT',originQuoteId:'TEXT',followLog:'JSON'}})) {
+      for (const [table,columns] of Object.entries({clients:{clientCode:'VARCHAR(15)',originalCreatedAt:'BIGINT',codeDatePending:'TINYINT(1)',codeAliases:'JSON'},orders:{inquiryId:'TEXT',orderCategory:'TEXT',orderFx:'JSON',productionProgress:'DECIMAL(5,2)',depositPercent:'DECIMAL(5,2)',paidPercent:'DECIMAL(5,2)',depositAmount:'DECIMAL(18,2)',paidAmount:'DECIMAL(18,2)',stage:'TEXT',probability:'DECIMAL(5,2)'},quotations:{orderCategory:'TEXT',depositPercent:'DECIMAL(5,2)',tradeTerms:'TEXT',revisionHistory:'JSON'},inquiries:{stageLog:'JSON',lastStageReason:'TEXT',originQuoteId:'TEXT',followLog:'JSON'}})) {
         const [existing]=await pool.query('SHOW COLUMNS FROM `'+table+'`');
         const names=new Set(existing.map(c=>c.Field));
         for(const [column,type] of Object.entries(columns)) if(!names.has(column)) await pool.query('ALTER TABLE `'+table+'` ADD COLUMN `'+column+'` '+type+' NULL');
       }
+      const [index] = await pool.query("SHOW INDEX FROM clients WHERE Key_name='uq_clients_code'");
+      if (!index.length) await pool.query('ALTER TABLE clients ADD UNIQUE INDEX uq_clients_code (clientCode)');
     } catch(error) { error.salesMigration=true; throw error; }
     // 为 product_history 大表补充 product_id 存储生成列与索引，避免按产品查历史价全表扫描 JSON
     try {
@@ -358,13 +362,45 @@ async function writeGenericBatched(conn, table, list, upsert = false) {
   await flush();
 }
 
-async function writeArray(base, data) {
+// The app serializes client mutations. Also lock and compare the persisted sequence
+// inside the SQL transaction so a stale process cannot issue the same annual number.
+async function persistCodeState(conn, allocation) {
+  if (!allocation) return;
+  const [rows] = await conn.query('SELECT data FROM kv_store WHERE name=? FOR UPDATE',[stateKey]);
+  const current = rows.length ? rows[0].data : null;
+  const stored = typeof current==='string' ? JSON.parse(current) : current;
+  if (JSON.stringify(stored)!==JSON.stringify(allocation.before)) throw new Error('客户流水已变化，请刷新后重试');
+  await conn.query('INSERT INTO kv_store (name,data) VALUES (?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)',[stateKey,JSON.stringify(allocation.after)]);
+}
+
+// Upgrade only the archive columns. Never rewrite the other business fields during migration.
+export async function commitClientCodes(collections) {
+  const conn=await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await persistCodeState(conn,{before:null,after:collections[stateKey]});
+    const [ids]=await conn.query('SELECT id FROM clients FOR UPDATE');
+    const expected=new Set(ids.map(r=>r.id));
+    if (expected.size!==collections.clients.length) throw new Error('客户数据已变化，停止初始化');
+    for(const c of collections.clients){
+      if(!expected.delete(c.id)) throw new Error('客户数据已变化，停止初始化');
+      await conn.query('UPDATE clients SET createdAt=?, originalCreatedAt=?, codeDatePending=?, clientCode=?, codeAliases=? WHERE id=?',
+        [c.createdAt??null,c.originalCreatedAt??null,+c.codeDatePending,c.clientCode,JSON.stringify(c.codeAliases),c.id]);
+    }
+    await conn.commit();
+  } catch(e){await conn.rollback();throw e;} finally {conn.release();}
+}
+
+export async function writeClients(data, allocation) {return writeArray('clients',data,allocation);}
+
+async function writeArray(base, data, allocation) {
   const desc = ARRAYS[base];
   const table = tableOf(base);
   const list = Array.isArray(data) ? data : [];
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
+    await persistCodeState(conn, allocation);
     if (desc.generic) {
       await conn.query(`DELETE FROM \`${table}\``);
       await writeGenericBatched(conn, table, list, false);
@@ -373,10 +409,15 @@ async function writeArray(base, data) {
       const ph = cols.map(() => '?').join(', ');
       const insCols = cols.map((c) => '`' + c + '`').join(', ');
       const upd = cols.filter((c) => c !== 'id').map((c) => '`' + c + '`=VALUES(`' + c + '`)').join(', ');
-      const sql = `INSERT INTO \`${table}\` (${insCols}) VALUES (${ph}) ON DUPLICATE KEY UPDATE ${upd}`;
+      const insert = 'INSERT INTO `'+table+'` ('+insCols+') VALUES ('+ph+')';
+      const sql = insert+' ON DUPLICATE KEY UPDATE '+upd;
+      // Avoid ON DUPLICATE KEY matching another customer's unique code instead of its id.
+      const current = base==='clients' ? new Set((await conn.query('SELECT id FROM clients FOR UPDATE'))[0].map(r=>r.id)) : null;
+      const update = 'UPDATE clients SET '+cols.slice(1).map(k=>'`'+k+'`=?').join(',')+' WHERE id=?';
       for (const o of list) {
         const vals = cols.map((k) => toSqlVal(o[k], desc, k));
-        await conn.query(sql, vals);
+        if (current?.has(o.id)) await conn.query(update,[...vals.slice(1),o.id]);
+        else await conn.query(current ? insert : sql, vals);
       }
       const ids = list.map((o) => o.id).filter(Boolean);
       if (ids.length) {
@@ -627,10 +668,11 @@ export async function saveOrderExchange(changes) {
 }
 
 // All changed client associations and the survivor commit together.
-export async function applyClientMerge(changes, removedIds){
+export async function applyClientMerge(changes, removedIds, allocation){
  const conn=await pool.getConnection();
  try{
  await conn.beginTransaction();
+ await persistCodeState(conn, allocation);
  for(const [base,rows] of Object.entries(changes)){
   const desc=ARRAYS[base];if(!desc)throw Error('Unknown collection');
   for(const row of rows){
@@ -682,4 +724,21 @@ export async function deleteSalesDocument(kind, id) {
   } finally {
     conn.release();
   }
+}
+
+// Only update the selected shipment documents and the order stage. Never replace orders.
+export async function commitFreight({shipments,orders},connection){
+  const conn=connection||await pool.getConnection();
+  try{
+    await conn.beginTransaction();
+    for(const s of shipments){
+      const [result]=await conn.query('UPDATE shipments SET data=? WHERE id=?',[JSON.stringify(s),s.id]);
+      if(result.affectedRows!==1)throw Error('Shipment no longer available');
+    }
+    for(const o of orders){
+      const [result]=await conn.query('UPDATE orders SET status=?, updatedAt=? WHERE id=?',[o.status,o.updatedAt,o.id]);
+      if(result.affectedRows!==1)throw Error('Order no longer available');
+    }
+    await conn.commit();
+  }catch(e){await conn.rollback();throw e}finally{conn.release()}
 }

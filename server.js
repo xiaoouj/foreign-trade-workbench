@@ -19,6 +19,7 @@ import {sameCustomer, reconcileInquiries, provisionQuoteInquiry} from './inquiry
 import {normalizeSalesFields, createQuote, reviseQuote, quoteNumberKey} from './sales-records.js';
 import './public/order-workflow.js';
 import './public/country.js';
+import {identityFields, stateKey, prepareClients, mergeIdentities, confirmCreationDate} from './client-identity.js';
 const countryLabel = globalThis.FTWCountry.label;
 const orderWorkflow = globalThis.FTWOrderWorkflow;
 const orderAnalysis = globalThis.FTWOrderAnalysis;
@@ -73,6 +74,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.FTW_DATA_DIR ? path.resolve(process.env.FTW_DATA_DIR) : path.join(__dirname, 'data');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const CLIENTS_FILE = path.join(DATA_DIR, 'clients.json');
+const CODE_STATE_FILE = path.join(DATA_DIR, stateKey+'.json');
 const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
 const ORDER_RATES_FILE = path.join(DATA_DIR, 'order-fx-rates.json');
 const LIVE_RATES_FILE = path.join(DATA_DIR, 'latest-fx.json');
@@ -115,7 +117,27 @@ const BACKUP_KEEP = 30; // 每个数据文件保留最近 30 份历史版本
 const PORT = process.env.PORT || 4173;
 // 存储后端：'mysql' 或 'json'。由 ensureStore() 调用 dal.initDAL() 后确定（MySQL 不可用时自动降级 'json'）。
 let STORAGE_MODE = 'json';
+const identityStore=createCatalogStore({
+  dataDir:DATA_DIR,read:jsonRead,write:jsonWrite,jsonRead,jsonWrite,dal,
+  mode:()=>STORAGE_MODE,journalName:'client-code-journal.json',mysqlCommit:'commitClientCodes'
+});
 const quoteVersionStore=createCatalogStore({dataDir:DATA_DIR,read:readJson,write:writeJson,jsonRead,jsonWrite,dal,mode:()=>STORAGE_MODE,journalName:'quote-version-merge-journal.json',mysqlCommit:'commitQuoteVersionMerge'});
+import * as freight from './freight.js';
+const freightStore=createCatalogStore({dataDir:DATA_DIR,read:readJson,write:writeJson,jsonRead,jsonWrite,dal,mode:()=>STORAGE_MODE,journalName:'freight-journal.json',mysqlCommit:'commitFreight'});
+async function checkFreightOrder(old,next){
+  const group=freight.linked(await readJson(SHIP_FILE),old);
+  if(!group.some(freight.managed)){
+    if(group.length&&next?.status==='已完成'&&old.status!=='已完成')throw permissionError('请先登记货代费用或确认无需结算',409);
+    return;
+  }
+  if(!next||next.orderNo!==old.orderNo||next.clientId!==old.clientId)throw permissionError('请保留关联出货的订单、单号和客户',409);
+  if(next.status==='已取消')return;
+  if(freight.complete(next,group)&&['已发货','已完成'].includes(next.status))next.status='已完成';
+  else if(next.status==='已完成'){
+    if(old.status!=='已完成')throw permissionError('请先确认全部出货、货款和货代结算',409);
+    next.status='已发货';
+  }
+}
 const quoteInquiryStore=createCatalogStore({dataDir:DATA_DIR,read:readJson,write:writeJson,jsonRead,jsonWrite,dal,mode:()=>STORAGE_MODE,journalName:'quote-inquiry-write-journal.json',mysqlCommit:'commitQuoteInquiry'});
 const quoteOrderStore=createCatalogStore({dataDir:DATA_DIR,read:readJson,write:writeJson,jsonRead,jsonWrite,dal,mode:()=>STORAGE_MODE,journalName:'quote-order-write-journal.json',mysqlCommit:'commitQuoteOrder'});
 const catalogStore = createCatalogStore({ dataDir: DATA_DIR, read: readJson, write: writeJson, jsonRead, jsonWrite, dal, mode: () => STORAGE_MODE });
@@ -363,6 +385,9 @@ async function ensureStore() {
   // 初始化存储后端（MySQL 或 JSON 文件）。STORAGE_MODE 由 dal.initDAL() 决定：
   // 若设置了 FTW_STORAGE=mysql 且 MariaDB 可连，则启用 MySQL；否则自动降级为 JSON 文件模式。
   STORAGE_MODE = await dal.initDAL();
+  if (STORAGE_MODE!=='mysql' && process.env.FTW_STORAGE?.toLowerCase()==='mysql') {
+    throw new Error('无法访问客户编号流水，已停止启动以避免在旧 JSON 数据中重复发号');
+  }
   await fsp.mkdir(UPLOAD_DIR, { recursive: true });
   await fsp.mkdir(CRM_IMPORT_DIR, { recursive: true });
   await fsp.mkdir(SUPP_UPLOAD_DIR, { recursive: true });
@@ -562,7 +587,45 @@ async function readJson(file, fallback) {
   }
   return data;
 }
+async function loadCodeState() {
+  if (STORAGE_MODE==='mysql') return dal.readCollection(stateKey,null);
+  // Do not silently restore an older counter after corruption. Deleted numbers must stay retired.
+  try { return JSON.parse(await fsp.readFile(CODE_STATE_FILE,'utf8')); }
+  catch(e) { if (e.code==='ENOENT') return null; throw e; }
+}
+async function initClientCodes() {
+  await identityStore.recover();
+  const before = await loadCodeState();
+  const clients = STORAGE_MODE==='mysql' ? await dal.readCollection('clients') : await jsonRead(CLIENTS_FILE);
+  if (before !== null) {
+    const plan = prepareClients(clients,before);
+    if (plan.changed) throw new Error('检测到缺少编号的历史档案，请核对客户编号迁移');
+    return;
+  }
+  const orders = await readJson(ORDERS_FILE);
+  const backup = {clients, [stateKey]:null};
+  const migrated = clients.map(c=>({...c}));
+  const plan = prepareClients(migrated,null,{orders});
+  if (clients.length) {
+    const dir = path.join(BACKUP_DIR,'client-codes');
+    await fsp.mkdir(dir,{recursive:true});
+    await fsp.writeFile(path.join(dir,'before-'+Date.now()+'-'+randomUUID()+'.json'),JSON.stringify(backup),{mode:0o600,flag:'wx'});
+  }
+  await identityStore.commit({clients:migrated,[stateKey]:plan.state});
+  console.log('[client-codes] 初始化完成', JSON.stringify(plan.summary));
+}
+async function allocateClientCodes(clients) {
+  const before = await loadCodeState();
+  if (!before) throw new Error('客户编号流水不可用，已停止写入');
+  const plan = prepareClients(clients,before);
+  return plan.changed ? {before,after:plan.state} : null;
+}
 async function writeJson(file, data) {
+  if (file===CLIENTS_FILE) {
+    const allocation=await allocateClientCodes(data);
+    if (STORAGE_MODE==='mysql') return dal.writeClients(data,allocation);
+    if (allocation) return identityStore.commit({clients:data,[stateKey]:allocation.after});
+  }
   if (STORAGE_MODE === 'mysql') {
     const base = path.basename(file, '.json');
     return dal.writeCollection(base, data);
@@ -869,6 +932,7 @@ async function commitImportJob(job, decisions, user) {
   for (const row of job.analysis.clients || []) {
     const choice = ['create', 'update', 'skip'].includes(decisions[row.rowId]) ? decisions[row.rowId] : row.decision;
     const incoming = { ...row.data };
+    for (const field of [...identityFields,'confirmedCreationDate']) delete incoming[field];
     if (typeof incoming.country === 'string') incoming.country = countryLabel(incoming.country);
     const key = importKey(incoming.company); const old = byCompany.get(key);
     if (choice === 'skip') { result.skipped++; continue; }
@@ -940,6 +1004,22 @@ function aiErrMsg(e, cfg) {
 }
 
 // 管理员、经理处理全员业务；业务员仅处理本人，未归属记录不对业务员开放。
+// Custom images are exported by the settings page as small raster PNGs.
+// Never store arbitrary URLs, SVGs or the user's full original image.
+function validSidebarLogo(value) {
+  if (value === 'catalog' || value === 'ca') return true;
+  const prefix = 'data:image/png;base64,';
+  if (typeof value !== 'string' || value.length > 350000 || !value.startsWith(prefix)) return false;
+  const base64 = value.slice(prefix.length);
+  const png = Buffer.from(base64,'base64');
+  if (png.length < 57 || png.length > 256*1024 || png.toString('base64') !== base64) return false;
+  if (png.subarray(0,16).toString('hex') !== '89504e470d0a1a0a0000000d49484452' ||
+      png.subarray(-12).toString('hex') !== '0000000049454e44ae426082' ||
+      !png.includes(Buffer.from('IDAT'))) return false;
+  const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
+  return w > 0 && h > 0 && w <= 384 && h <= 144;
+}
+
 function isBusinessManager(user) { return !!user && ['admin', 'manager'].includes(user.role); }
 function buildVisibleOwners(user) { return isBusinessManager(user) ? null : new Set(user ? [user.id] : []); }
 function canAccessRecord(user, ownerId) { return !!user && (isBusinessManager(user) || (!!ownerId && ownerId === user.id)); }
@@ -968,6 +1048,8 @@ async function validateBusinessBody(req, body) {
     else delete value.ownerName; // 姓名由服务端根据账号确定，不能伪造
     delete value.id; delete value.createdAt; delete value.updatedAt;delete value.originQuoteId;
     if (clientRoute) {
+      for (const field of identityFields) delete value[field];
+      if (req.method!=='PUT' || !/^\/api\/clients\/[\w-]+$/.test(route)) delete value.confirmedCreationDate;
       if (value.source === '报价建档') value.source = '阿里巴巴';
       if (typeof value.country === 'string') value.country = countryLabel(value.country);
     }
@@ -1637,13 +1719,14 @@ async function handleRequest(req, res, url, p, method) {
       const merged={...keep,updatedAt:Date.now()},conflicts=[];
       for(const c of sources){
         for(const [k,v] of Object.entries(c)){
-          if(['id','createdAt','updatedAt','owner','ownerName'].includes(k)||v==null||v==='')continue;
+          if([...identityFields,'id','createdAt','updatedAt','owner','ownerName'].includes(k)||v==null||v==='')continue;
           if(k==='notes'){if(v!==merged.notes)merged.notes=[merged.notes,'【合并自 '+c.company+'】'+v].filter(Boolean).join('\n');continue;}
           if(Array.isArray(v)){merged[k]=[...new Map([...(Array.isArray(merged[k])?merged[k]:[]),...v].map(x=>[JSON.stringify(x),x])).values()];continue;}
           if(merged[k]==null||merged[k]==='')merged[k]=v;
           else if(JSON.stringify(v)!==JSON.stringify(merged[k]))conflicts.push(k+'：'+(typeof v==='object'?JSON.stringify(v):v));
         }
       }
+      mergeIdentities(merged,sources);
       if(conflicts.length)merged.notes=[merged.notes,'【合并时保留的其他资料】',...conflicts].filter(Boolean).join('\n');
       const names=new Set([keep,...sources].map(c=>c.company).filter(Boolean));
       const ambiguous=new Set(all.filter(c=>c.id!==keepId&&!ids.includes(c.id)&&names.has(c.company)).map(c=>c.company));
@@ -1666,8 +1749,9 @@ async function handleRequest(req, res, url, p, method) {
       }
       originals.clients=all;nexts.clients=all.filter(c=>!ids.includes(c.id)).map(c=>c.id===keepId?merged:c);
       const backup=path.join(BACKUP_DIR,'client-merges',Date.now()+'-'+randomUUID()+'.json');await fsp.mkdir(path.dirname(backup),{recursive:true});await fsp.writeFile(backup,JSON.stringify({keepId,removeIds:ids,originals}),{mode:0o600});
-      if(STORAGE_MODE==='mysql')await dal.applyClientMerge(changes,ids);
-      else {const written=[];try{for(const [base,rows] of Object.entries(nexts)){written.push(base);await writeJson(path.join(DATA_DIR,base+'.json'),rows);}}catch(e){for(const base of written)await writeJson(path.join(DATA_DIR,base+'.json'),originals[base]);throw e;}}
+      const allocation=await allocateClientCodes(nexts.clients);
+      if(STORAGE_MODE==='mysql')await dal.applyClientMerge(changes,ids,allocation);
+      else await identityStore.commit({...nexts,...(allocation ? {[stateKey]:allocation.after} : {})});
       logAudit(user,'merge','clients',keepId,'合并客户 '+ids.join(',')+' 至 '+keepId);
       return sendJson(res,200,{ok:true,client:merged,linked:Object.fromEntries(Object.entries(changes).filter(([k])=>k!=='clients').map(([k,v])=>[k,v.length]))});
     }
@@ -1860,7 +1944,9 @@ async function handleRequest(req, res, url, p, method) {
       if (method === 'GET') {
         const all = await readJson(CLIENTS_FILE);
         const va = buildVisibleOwners(user);
-        const visible = va ? all.filter((o) => va.has(o.owner)) : all;
+        const allowed = va ? all.filter((o) => va.has(o.owner)) : all;
+        const code = url.searchParams.get('code');
+        const visible = code==null ? allowed : allowed.filter(c=>globalThis.FTWClientCode.exact(c,code));
         // Derive recent contact without joining two distinct client IDs by a shared name.
         if(visible.length){
           try{
@@ -1913,6 +1999,12 @@ async function handleRequest(req, res, url, p, method) {
         return sendJson(res, 200, { ok: true });
       }
       const body = await readBody(req);
+      if (Object.hasOwn(body,'confirmedCreationDate')) {
+        const next = {...list[idx]};
+        confirmCreationDate(next,body.confirmedCreationDate);
+        delete body.confirmedCreationDate;
+        list[idx]=next;
+      }
       delete body.followLog; // Follow-up history is appended only through the serialized endpoint.
       list[idx] = { ...list[idx], ...body, id: cm[1], updatedAt: Date.now() };
       await writeJson(CLIENTS_FILE, list);
@@ -1941,6 +2033,11 @@ async function handleRequest(req, res, url, p, method) {
         patch.owner = target.id; patch.ownerName = target.name || '';
       }
       if (Object.keys(patch).length === 1) return sendJson(res, 400, {error:'请选择修改字段'});
+      if (patch.status==='已完成') {
+        const ships=await readJson(SHIP_FILE);
+        if((await readJson(ORDERS_FILE)).some(o=>ids.includes(o.id)&&o.status!==patch.status&&freight.linked(ships,o).length))
+          return sendJson(res,409,{error:'含货代结算订单，请逐笔核对状态'});
+      }
       const affectsInquiry = 'status' in patch || 'owner' in patch;
       if (STORAGE_MODE === 'mysql') {
         const result = await dal.patchOrders(ids,patch,owner=>canAccessRecord(user,owner));
@@ -1961,33 +2058,78 @@ async function handleRequest(req, res, url, p, method) {
       return sendJson(res,200,{succeeded,failed,patch});
     }
 
-    // Saved packing plans inherit access from the linked order, including after reassignment.
-    if (p === '/api/packing-plans' && (method === 'GET' || method === 'POST')) {
-      const orders = await readJson(ORDERS_FILE), plans = await readJson(PACKING_PLANS_FILE, []);
-      if (method === 'GET') {
-        const orderId=url.searchParams.get('orderId')||'';
-        if (orderId && !orders.some(o=>o.id===orderId && canAccessRecord(user,o.owner))) return sendJson(res,403,{error:'无权查看该订单的方案'});
-        return sendJson(res,200,plans.filter(plan=>(!orderId||plan.orderId===orderId)&&orders.some(o=>o.id===plan.orderId&&canAccessRecord(user,o.owner))).map(plan=>({id:plan.id,name:plan.name,orderId:plan.orderId,createdAt:plan.createdAt,createdBy:plan.createdBy,containerCount:plan.result?.containers?.length||0})));
+    // Linked snapshots follow the live document owner. A deleted document never
+    // turns its snapshots into personal plans. Unlinked plans belong to their creator.
+    if (p === '/api/packing-plans/sources' && method === 'GET') {
+      const [orders, quotes] = await Promise.all([readJson(ORDERS_FILE), readJson(QUOTATIONS_FILE)]);
+      return sendJson(res,200,{
+        orders:visibleRecords(orders,user).map(({id,orderNo,clientName})=>({id,orderNo,clientName})),
+        quotes:visibleRecords(quotes,user).map(({id,quoteNo,clientName,projectName})=>({id,quoteNo,clientName,projectName}))
+      });
+    }
+    const packingPlan=p.match(/^\/api\/packing-plans\/([\w-]+)$/);
+    if ((p==='/api/packing-plans' && ['GET','POST'].includes(method)) || (packingPlan && method==='GET')) {
+      const plans=await readJson(PACKING_PLANS_FILE,[]);
+      const target=packingPlan && plans.find(x=>x.id===packingPlan[1]);
+      if (packingPlan && !target) return sendJson(res,404,{error:'方案不存在'});
+      const saving=method==='POST';
+      const body=saving ? await readBody(req) : null;
+      const params=target || (saving ? body : Object.fromEntries(url.searchParams));
+      if (!params || Array.isArray(params) || typeof params!=='object' ||
+          [params.orderId,params.quoteId].some(v=>v!=null && (typeof v!=='string'||(v && !v.trim())))) {
+        return sendJson(res,400,{error:'请检查关联单据'});
       }
-      const body=await readBody(req),order=orders.find(o=>o.id===body.orderId);
-      if (!order || !canAccessRecord(user,order.owner)) return sendJson(res,403,{error:'无权关联该订单'});
-      const name=String(body.name||'').trim();
-      if (!name || name.length>120 || !body.input || !Array.isArray(body.input.items) || !body.input.container || !body.result || !Array.isArray(body.result.containers) || !Array.isArray(body.result.unpackedSummary) || !body.result.stats || !body.result.container || body.result.containers.length>5000 || body.input.items.length>5000 || body.result.containers.some(bin=>!Array.isArray(bin.placed)||!bin.stats) || body.result.containers.reduce((n,bin)=>n+bin.placed.length,0)>5000) return sendJson(res,400,{error:'方案内容无效或超出限制'});
+      const orderId=params.orderId||'', quoteId=params.quoteId||'';
+      const standalone=!orderId && !quoteId && (saving || target || params.scope==='standalone');
+      if ((orderId && quoteId) || (!saving && !target && params.scope==='standalone' && (orderId || quoteId))) {
+        return sendJson(res,400,{error:'同一方案只能关联一张订单或报价单'});
+      }
+      const [orders, quotes]=await Promise.all([
+        standalone || quoteId ? [] : readJson(ORDERS_FILE),
+        standalone || orderId ? [] : readJson(QUOTATIONS_FILE)
+      ]);
+      const orderMap=new Map(visibleRecords(orders,user).map(o=>[o.id,o]));
+      const quoteMap=new Map(visibleRecords(quotes,user).map(q=>[q.id,q]));
+      const linked=orderId ? orderMap.get(orderId) : quoteId ? quoteMap.get(quoteId) : null;
+      if ((orderId || quoteId) && !linked) return sendJson(res,403,{error:'关联单据不存在或无权访问'});
+      function allowed(plan) {
+        if(plan.orderId) return !plan.quoteId && orderMap.has(plan.orderId);
+        if(plan.quoteId) return quoteMap.has(plan.quoteId);
+        return !!plan.createdBy && canAccessRecord(user,plan.createdBy);
+      }
+      if(target) return allowed(target) ? sendJson(res,200,target) : sendJson(res,403,{error:'无权查看该方案'});
+      if(!saving) {
+        const summaries=plans.filter(plan=>{
+          if(orderId && plan.orderId!==orderId)return false;
+          if(quoteId && plan.quoteId!==quoteId)return false;
+          if(standalone && (plan.orderId || plan.quoteId))return false;
+          return allowed(plan);
+        }).map(plan=>({
+          id:plan.id,name:plan.name,orderId:plan.orderId||'',quoteId:plan.quoteId||'',
+          createdAt:plan.createdAt,createdBy:plan.createdBy,containerCount:plan.result?.containers?.length||0
+        }));
+        return sendJson(res,200,summaries);
+      }
+      if(body.name!=null && typeof body.name!=='string')return sendJson(res,400,{error:'方案名称格式不正确'});
+      const number=linked && ((orderId?linked.orderNo:linked.quoteNo)||'未填写单号');
+      const name=body.name?.trim() || (linked?(number+' 装柜方案').slice(0,120):'');
+      if(!name || name.length>120)return sendJson(res,400,{error:'请填写 1 至 120 个字符的方案名称。'});
+
+      if (!body.input || !Array.isArray(body.input.items) || !body.input.container || !body.result || !Array.isArray(body.result.containers) || !Array.isArray(body.result.unpackedSummary) || !body.result.stats || !body.result.container || body.result.containers.length>5000 || body.input.items.length>5000 || body.result.containers.some(bin=>!bin||!Array.isArray(bin.placed)||!bin.stats) || body.result.containers.reduce((n,bin)=>n+bin.placed.length,0)>5000) return sendJson(res,400,{error:'方案内容无效或超出限制'});
       if (JSON.stringify(body).length>4*1024*1024) return sendJson(res,413,{error:'方案内容过大'});
       const validDimensions=c=>c&&['l','w','h'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&c[k]>0);
       const numeric=(v,allowZero=true)=>typeof v==='number'&&Number.isFinite(v)&&(allowZero?v>=0:v>0);
-      if (!validDimensions(body.input.container)||!validDimensions(body.result.container)||!validDimensions(body.result.usable||body.result.container)||body.input.items.some(it=>!validDimensions(it)||!Number.isInteger(it.qty)||it.qty<1)||body.result.containers.some(bin=>bin.placed.some(b=>!b.position||!b.size||!Number.isInteger(b.typeIndex)||b.typeIndex<0||b.typeIndex>=body.input.items.length||!['x','y','z'].every(k=>numeric(b.position[k])&&numeric(b.size[k],false))))) return sendJson(res,400,{error:'方案尺寸或货物数据无效'});
-      const now=Date.now(),item={id:genId(),name,orderId:order.id,owner:order.owner||'',createdAt:now,createdBy:user.id,input:body.input,result:body.result};
-      plans.push(item);await writeJson(PACKING_PLANS_FILE,plans);return sendJson(res,201,{id:item.id,name:item.name,orderId:item.orderId,createdAt:now});
+      if (!validDimensions(body.input.container)||!validDimensions(body.result.container)||!validDimensions(body.result.usable||body.result.container)||body.input.items.some(it=>!validDimensions(it)||!Number.isInteger(it.qty)||it.qty<1)||body.result.containers.some(bin=>bin.placed.some(b=>!b||!b.position||!b.size||!Number.isInteger(b.typeIndex)||b.typeIndex<0||b.typeIndex>=body.input.items.length||!['x','y','z'].every(k=>numeric(b.position[k])&&numeric(b.size[k],false))))) return sendJson(res,400,{error:'方案尺寸或货物数据无效'});
+      if(body.result.unpackedSummary.some(u=>!u||!Number.isInteger(u.count)||u.count<0)||body.result.containers.some(bin=>!Number.isInteger(bin.stats.placedCount)||bin.stats.placedCount<0))return sendJson(res,400,{error:'方案统计数据无效'});
+      const now=Date.now();
+      const item={id:genId(),name,orderId,quoteId,owner:linked?linked.owner||'':user.id,
+        createdAt:now,createdBy:user.id,input:body.input,result:body.result};
+      plans.push(item);
+      await writeJson(PACKING_PLANS_FILE,plans);
+      return sendJson(res,201,{id:item.id,name,orderId,quoteId,createdAt:now});
     }
-    const packingPlan=p.match(/^\/api\/packing-plans\/([\w-]+)$/);
-    if (packingPlan && method === 'GET') {
-      const plan=(await readJson(PACKING_PLANS_FILE,[])).find(x=>x.id===packingPlan[1]);
-      if(!plan)return sendJson(res,404,{error:'方案不存在'});
-      const order=(await readJson(ORDERS_FILE)).find(o=>o.id===plan.orderId);
-      if(!order||!canAccessRecord(user,order.owner))return sendJson(res,403,{error:'无权查看该方案'});
-      return sendJson(res,200,plan);
-    }
+
+
 
     if (p === '/api/orders/exchange' && method === 'GET') {
       const rows = visibleRecords(await readJson(ORDERS_FILE),user);
@@ -2043,6 +2185,7 @@ async function handleRequest(req, res, url, p, method) {
               if (quote && !sameCustomer(next,quote)) return sendJson(res,400,{error:'识别的客户与关联报价不一致，请核对原订单。'});
             }
             if (['clientId','status','inquiryId','owner'].some(key=>Object.hasOwn(patch,key))) await validateInquiryLink(next,user,'order');
+            await checkFreightOrder(order,next);
             assignOrderExchange(next,order);
             const products = patch.items ? await attachOrderCatalogProducts(next) : null;
             list[list.indexOf(order)] = next;
@@ -2122,6 +2265,7 @@ async function handleRequest(req, res, url, p, method) {
       if (!canAccessRecord(user, list[idx].owner)) return sendJson(res, 403, { error: '无权限操作该记录' });
       res._auditBefore = list[idx];
       if (method === 'DELETE') {
+        await checkFreightOrder(list[idx],null);
         await deleteSalesDocument('orders', list[idx].id, list, user);
         return sendJson(res, 200, { ok: true });
       }
@@ -2136,6 +2280,7 @@ async function handleRequest(req, res, url, p, method) {
         return sendJson(res,400,{error:'更改币种时，请同时核对原有的固定付款金额。'});
       }
       try { validateOrderPayments(nextOrder); } catch (error) { return sendJson(res,400,{error:error.message}); }
+      await checkFreightOrder(previous,nextOrder);
       await validateInquiryLink(nextOrder,user,'order');
       assignOrderExchange(nextOrder,previous);
       const products = 'items' in body ? await attachOrderCatalogProducts(nextOrder) : null;
@@ -2456,14 +2601,51 @@ async function handleRequest(req, res, url, p, method) {
     }
 
     // ---------- 出货 / 物流（按 RBAC 可见范围过滤；历史无 owner 视为共享） ----------
+    if(p==='/api/shipments/freight' && method==='POST'){
+      const body=await readBody(req);
+      const [orders,shipments]=await Promise.all([readJson(ORDERS_FILE),readJson(SHIP_FILE)]);
+      if(body.file){
+        const owners=await jsonRead(path.join(DATA_DIR,'upload-owners.json'),{});
+        if(owners[body.file]!==user.id)return sendJson(res,403,{error:'请重新上传本人账单附件'});
+      }
+      let changes;
+      try{
+        changes=freight.settle({orders,shipments,body,user,access:owner=>canAccessRecord(user,owner),batch:randomUUID()});
+      }catch(err){
+        if(err instanceof freight.FreightError)return sendJson(res,409,{error:err.message});
+        throw err;
+      }
+      await freightStore.commit(STORAGE_MODE==='mysql'?changes:{orders,shipments});
+      for(const s of changes.shipments)logAudit(user,'update','shipments',s.id,'货代结算 '+body.action+' '+s.shipmentNo);
+      for(const o of changes.orders)logAudit(user,'update','orders',o.id,'货代结算 '+o.status);
+      return sendJson(res,200,changes);
+    }
+    async function shipmentFields(body,old){
+      delete body.freight;delete body.freightTracking;
+      if(old?.freight){
+        if(['orderNo','clientId','owner','currency','freightCost'].some(k=>k in body && body[k]!==old[k])||
+          ('status' in body&&!freight.sent(body))) throw permissionError('已结算出货请在货代结算中修改费用，不能撤回或改关联',409);
+        return;
+      }
+      const s={...old,...body};
+      if(!s.orderNo)return;
+      const matches=ordersWithNumber(await readJson(ORDERS_FILE),s.orderNo);
+      if((!old||old.orderNo!==s.orderNo)&&(matches.length!==1||!canAccessRecord(user,matches[0].owner)))throw permissionError('请核对关联订单编号与权限',409);
+      if(matches.length===1&&canAccessRecord(user,matches[0].owner)){
+        if(matches[0].status==='已完成'&&(!old||old.orderNo!==s.orderNo))throw permissionError('已完成订单不能新增关联出货',409);
+        if(matches[0].status!=='已完成'&&(!old||old.orderNo!==s.orderNo||!freight.sent(old)&&freight.sent(s)))body.freightTracking=true;
+      }
+    }
     if (p === '/api/shipments') {
       if (method === 'GET') {
+        res.setHeader('X-FTW-Freight','1');
         const all = await readJson(SHIP_FILE);
         const va = buildVisibleOwners(user);
         return sendJson(res, 200, va ? all.filter((o) => va.has(o.owner)) : all);
       }
       if (method === 'POST') {
         const body = await readBody(req);
+        await shipmentFields(body);
         const list = await readJson(SHIP_FILE);
         const now = Date.now();
         const item = { id: genId(), createdAt: now, updatedAt: now, ...withOwner(body, user) };
@@ -2478,8 +2660,10 @@ async function handleRequest(req, res, url, p, method) {
       const idx = list.findIndex((o) => o.id === shm[1]);
       if (idx === -1) return sendJson(res, 404, { error: 'not found' });
       if (!canAccessRecord(user, list[idx].owner)) return sendJson(res, 403, { error: '无权限操作该记录' });
+      if(method==='DELETE'&&list[idx].freight)return sendJson(res,409,{error:'已有结算记录，不能删除'});
       if (method === 'DELETE') { list.splice(idx, 1); await writeJson(SHIP_FILE, list); return sendJson(res, 200, { ok: true }); }
       const body = await readBody(req);
+      await shipmentFields(body,list[idx]);
       list[idx] = { ...list[idx], ...body, id: shm[1], updatedAt: Date.now() };
       await writeJson(SHIP_FILE, list);
       return sendJson(res, 200, list[idx]);
@@ -2851,14 +3035,34 @@ async function handleRequest(req, res, url, p, method) {
     }
 
     // ---------- 系统设置（询盘来源等） ----------
+    // Authenticated company branding. Keep image bytes out of routine settings
+    // reads and preserve unrelated company preferences on every update.
+    if (p === '/api/settings/sidebar-logo') {
+      res.setHeader('Cache-Control','no-store');
+      if (method !== 'GET' && method !== 'PUT') return sendJson(res,405,{error:'不支持的操作'});
+      if (method === 'PUT' && !isBusinessManager(user)) return sendJson(res,403,{error:'仅管理员或经理可更换工作台标志'});
+      const settings = (await readJson(SETTINGS_FILE)) || {};
+      const current = settings.sidebarLogo || {value:'catalog',revision:0};
+      if (method === 'GET') return sendJson(res,200,current);
+      const {value, revision} = (await readBody(req)) || {};
+      if (!validSidebarLogo(value)) return sendJson(res,400,{error:'标志格式不正确，请重新选择图片'});
+      if (revision !== current.revision) return sendJson(res,409,{error:'其他人已更新标志，请确认最新标志后重试'});
+      if (value === current.value) return sendJson(res,200,current);
+      const next = {value,revision:revision+1};
+      await writeJson(SETTINGS_FILE,{...settings,sidebarLogo:next});
+      logAudit(user, 'update', 'settings', null, '工作台标志 · ' + (value==='catalog'?'产品图':value==='ca'?'FT':'自定义图片'));
+      return sendJson(res,200,next);
+    }
+
     if (p === '/api/settings') {
       const cur = (await readJson(SETTINGS_FILE)) || {};
-      const forUser = value => ({ ...value, uiPrefs: { [user.id]: (value.uiPrefs || {})[user.id] || {} } });
+      const forUser = ({sidebarLogo, ...value}) => ({ ...value, uiPrefs: { [user.id]: (value.uiPrefs || {})[user.id] || {} } });
       if (method === 'GET') return sendJson(res, 200, forUser(cur));
       if (method === 'PUT') {
         const body = await readBody(req);
         const { uiPrefs, ...companySettings } = body;
         if (Object.keys(companySettings).length && !isBusinessManager(user)) return sendJson(res, 403, { error: '仅管理员或经理可修改公司设置' });
+        if (Object.hasOwn(companySettings,'sidebarLogo')) return sendJson(res,400,{error:'请通过工作台标志设置更换图片'});
         if (Object.hasOwn(companySettings,'orderCategories')) {
           return sendJson(res, 400, {error:'请到订单大类设置中新增分类'});
         }
@@ -2994,8 +3198,17 @@ async function handleRequest(req, res, url, p, method) {
         user, sendJson,
         clientSignal: req._clientSignal,
         resolveAiCfg: body => resolveAiCfg(user.role === 'admin' ? body : {}), joinUrl, aiHeaders, abortAfter, aiErrMsg,
-        readJson, buildVisibleOwners, canAccessRecord,
-        files: { CLIENTS_FILE, INQ_FILE, ORDERS_FILE, QUOTATIONS_FILE, COMM_FILE, TASKS_FILE, CONTACTS_FILE },
+        readJson, buildVisibleOwners, canAccessRecord, orderWorkflow,
+        convertToCny: (amount, currency) => {
+          const cur = String(currency || 'USD').toUpperCase();
+          if (cur === 'CNY' || cur === 'RMB') return Number(amount);
+          const usd = liveRates.get('USD')?.rates;
+          if (!usd || !Number.isFinite(usd.CNY)) return null;
+          if (cur === 'USD') return Number(amount) * usd.CNY;
+          if (Number.isFinite(usd[cur]) && usd[cur] > 0) return Number(amount) * (usd.CNY / usd[cur]);
+          return null;
+        },
+        files: { CLIENTS_FILE, INQ_FILE, ORDERS_FILE, QUOTATIONS_FILE, COMM_FILE, TASKS_FILE, CONTACTS_FILE, SALES_FILE, SHIP_FILE, SUPP_FILE },
         readProducts: () => readJson(PRODUCTS_FILE, []),
         readProductById: async (id) => {
           if (!id) return null;
@@ -3379,11 +3592,13 @@ try {
 } catch (error) { console.error('[live-fx cache]',error.message); }
 await catalogStore.recover();
 await quoteInquiryStore.recover();
+await freightStore.recover();
 await quoteOrderStore.recover();
 await quoteVersionStore.recover();
 await inquiryIntakeStore.recover();
 await migrateContacts();
 await dailySnapshot();
+await initClientCodes();
 const quoteVersionUpdates=await migrateDuplicateQuoteVersions();
 if(quoteVersionUpdates.merged||quoteVersionUpdates.skipped)console.log('[quote-versions]',JSON.stringify(quoteVersionUpdates));
 const clientSourceUpdates=await migrateQuoteClientSources();

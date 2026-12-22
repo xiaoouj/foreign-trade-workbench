@@ -1,7 +1,7 @@
 /* Home enhancements use the current blue interface and existing layout. */
-html body #view-dashboard .stat-card[data-metric="warning"] .sc-num{color:#92400e}
-html body #view-dashboard .stat-card[data-metric="positive"] .sc-num{color:#166534}
-html body #view-dashboard .stat-card[data-metric="neutral"] .sc-num{color:#173466}
+html body #view-dashboard .stat-card[data-metric="warning"] .sc-num{color:var(--night-warning,#92400e)}
+html body #view-dashboard .stat-card[data-metric="positive"] .sc-num{color:var(--night-positive,#166534)}
+html body #view-dashboard .stat-card[data-metric="neutral"] .sc-num{color:var(--night-info-text,#173466)}
 html body #view-dashboard .stat-card .sc-num{white-space:normal;overflow-wrap:anywhere;flex-wrap:wrap;font-size:clamp(20px,1.8vw,29px)}
 html body #view-dashboard .stat-card .sc-num>span:first-child{min-width:0;max-width:100%}
 html body #view-dashboard .stat-card:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
@@ -17,14 +17,14 @@ html body #view-dashboard .dash-loading .sc-num{position:relative;visibility:hid
 html body #view-dashboard .dash-loading .sc-num::after{content:"";position:absolute;inset:7px 0;max-width:160px;visibility:visible;border-radius:5px;background:linear-gradient(90deg,#edf1f7 20%,#dce5f2 50%,#edf1f7 80%);background-size:200% 100%;animation:dash-shimmer 1.5s linear infinite}
 .dash-card-state{font-size:10px;color:var(--ink-soft);line-height:1.5;min-height:15px}
 html body #view-dashboard .dash-failed .sc-num{display:none}
-html body #view-dashboard .dash-failed .dash-card-state{color:#92400e;margin-top:12px}
+html body #view-dashboard .dash-failed .dash-card-state{color:var(--night-warning,#92400e);margin-top:12px}
 #view-dashboard :is(.dash-loading,.dash-failed)>:not(.dash-feedback){display:none}
 #view-dashboard .stat-card:is(.dash-loading,.dash-failed)>:not(.dash-feedback){display:revert}
 html body #view-dashboard .stat-card.dash-failed .sc-num{display:none}
 .dash-feedback{padding:24px 20px;min-height:120px;box-sizing:border-box;font-size:12px;color:var(--ink-soft)}
 .dash-feedback .dash-skeleton{margin:0 0 14px;height:18px}.dash-feedback .dash-skeleton:nth-child(2){width:82%}.dash-feedback .dash-skeleton:nth-child(3){width:60%}
 .dash-empty{display:flex;flex-direction:column;align-items:center;text-align:center;justify-content:center;gap:8px;padding:24px 18px;min-height:160px;box-sizing:border-box;color:var(--ink-soft);font-size:12px}
-.dash-empty-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:#eff6ff;color:#2563eb;font-size:26px}
+.dash-empty-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--night-subtle,#eff6ff);color:var(--night-info-text,#2563eb);font-size:26px}
 .dash-empty strong{font-weight:600;color:var(--ink)}.dash-empty p{margin:0;line-height:1.6;max-width:300px}
 .dash-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .ftw-clock-actions{display:flex;gap:8px;align-items:center}html body #worldClocks .ftw-clock-grid[hidden],html body #worldClocks .ftw-clock-note[hidden]{display:none}

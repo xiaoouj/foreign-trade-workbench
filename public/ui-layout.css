@@ -16,7 +16,7 @@ html body .tb-search{display:flex;min-width:100px;width:clamp(150px,25vw,340px);
 html body .tb-search input{min-width:0;width:100%;box-sizing:border-box}
 html body .tb-right>button,html body .tb-avatar{flex-shrink:0}
 html body #view-dashboard>.stat-row{grid-template-columns:repeat(3,minmax(0,1fr))}
-html body #worldClocks.ftw-clock-panel{background:var(--panel,#fff);min-width:0;box-sizing:border-box}
+html body #worldClocks.ftw-clock-panel{background:var(--panel,var(--paper,#fff));min-width:0;box-sizing:border-box}
 html body .ftw-clock-item{min-width:0;overflow-wrap:anywhere}
 html body .ftw-clock-toolbar{flex-wrap:wrap}
 /* One constrained dialog surface; only its content scrolls. */
@@ -70,14 +70,14 @@ html body #view-dashboard>.stat-row{grid-template-columns:repeat(2,minmax(0,1fr)
 }
 @media(prefers-reduced-motion:reduce){html body .app>.sidebar{transition:none}}
 /* Quotation editor: clear sections and legible item columns. */
-html body #modalForm:has(#qtLines)>.form-grid{margin:0;padding:18px;background:var(--bg-2,#f6f8fb);border:1px solid var(--line,#dde3e8);border-radius:12px;gap:14px 20px}
+html body #modalForm:has(#qtLines)>.form-grid{margin:0;padding:18px;background:var(--bg-2,var(--night-subtle,#f6f8fb));border:1px solid var(--line,var(--night-rule,#dde3e8));border-radius:12px;gap:14px 20px}
 html body #modalForm:has(#qtLines)>.form-grid::before{content:'报价信息';grid-column:1/-1;font-size:15px;font-weight:700;margin-bottom:2px}
 html body #modalForm .qt-lines-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;margin:0}
 html body #modalForm .qt-lines{display:flex;flex-direction:column;gap:14px;min-width:0}
-html body #modalForm .qt-line{padding:18px;border:1px solid var(--line,#dde3e8);border-radius:12px;background:var(--panel,#fff);min-width:0;margin:0}
+html body #modalForm .qt-line{padding:18px;border:1px solid var(--line,var(--night-rule,#dde3e8));border-radius:12px;background:var(--panel,var(--paper,#fff));min-width:0;margin:0}
 html body #modalForm .qt-line-grid{display:grid;grid-template-columns:minmax(100px,1fr) minmax(160px,2fr) minmax(60px,.65fr) minmax(60px,.65fr) minmax(100px,1fr) minmax(90px,1fr);gap:12px;align-items:end;margin-bottom:14px}
 html body #modalForm .qt-subtotal{min-height:40px;display:flex;align-items:center;font-size:16px;font-weight:700;color:var(--brand-ink,var(--ink));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-html body #modalForm .qt-total{padding:16px 20px;border-radius:10px;background:var(--brand-soft,#edf3ff);font-size:16px;text-align:right;margin:0}
+html body #modalForm .qt-total{padding:16px 20px;border-radius:10px;background:var(--brand-soft,var(--night-subtle,#edf3ff));font-size:16px;text-align:right;margin:0}
 html body #qtTotalDisplay{font-size:23px;font-weight:750;font-variant-numeric:tabular-nums}
 html body #modalForm .qt-del-line{margin-top:10px}
 html body #modalForm :is(input,select,button){min-height:36px}
@@ -95,7 +95,7 @@ html body table:has(> #orderBody){min-width:1240px!important;width:100%;table-la
 html body #orderBody td,html body table:has(> #orderBody) th{white-space:nowrap;word-break:normal;overflow-wrap:normal;vertical-align:middle}
 html body #orderBody td:has(.order-detail-link){min-width:190px;max-width:300px;white-space:normal}
 html body #orderBody td:has(.date),html body #orderBody td.date{min-width:112px}
-html body #orderBody td.order-actions,html body table:has(> #orderBody) th[data-col="c9"]{position:sticky;right:0;min-width:140px;width:140px;background:var(--panel,#fff);z-index:3;white-space:nowrap;padding:12px}
+html body #orderBody td.order-actions,html body table:has(> #orderBody) th[data-col="c9"]{position:sticky;right:0;min-width:140px;width:140px;background:var(--panel,var(--paper,#fff));z-index:3;white-space:nowrap;padding:12px}
 html body table:has(> #orderBody) thead th[data-col="c9"]{z-index:5;top:0}
 html body #orderBody td:not(.order-actions){position:static}
 html body #orderBody .action-btn{position:relative;flex-shrink:0;transform:none;transition:color .12s,background-color .12s,border-color .12s}
@@ -108,8 +108,8 @@ html body .order-detail-link:focus-visible{outline:2px solid var(--brand);outlin
 @media(min-width:900px){.order-detail-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
 /* Compact dashboard creation shortcuts above world clocks. */
-#view-dashboard .dashboard-quick{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:8px 12px;border:1px solid var(--line,#dde3e8);border-radius:12px;background:var(--card,#fff)}
-#view-dashboard .dashboard-quick-label{font-size:12px;font-weight:600;white-space:nowrap;color:var(--ink-soft,#64748b)}
+#view-dashboard .dashboard-quick{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:8px 12px;border:1px solid var(--line,var(--night-rule,#dde3e8));border-radius:12px;background:var(--card,var(--paper,#fff))}
+#view-dashboard .dashboard-quick-label{font-size:12px;font-weight:600;white-space:nowrap;color:var(--ink-soft,var(--night-quiet,#64748b))}
 #view-dashboard .dashboard-quick .quick-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:0;margin:0}
 #view-dashboard .dashboard-quick .qa-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;min-height:32px;padding:6px 10px;font-size:12px;border-radius:8px;margin:0}
 #view-dashboard .dashboard-quick .qa-icon{font-size:14px;width:auto;height:auto;margin:0}
@@ -120,18 +120,18 @@ html body .order-detail-link:focus-visible{outline:2px solid var(--brand);outlin
 #revenueTrend{position:relative}#revenueTrend svg{touch-action:pan-y}#revenueTrend .rt-tooltip{position:absolute;z-index:5;pointer-events:none;max-width:100%;box-sizing:border-box;padding:8px 12px;border-radius:8px;background:#17243b;color:#fff;font-size:12px;line-height:1.5;box-shadow:0 4px 14px #17243b33;white-space:nowrap}#revenueTrend .rt-tooltip[hidden]{display:none}#revenueTrend svg:focus-visible{outline:2px solid var(--brand,#2563eb);outline-offset:3px}
 
 #view-docs .doc-bank-picker{display:flex;flex-wrap:wrap;align-items:center;gap:8px}#view-docs .doc-bank-picker>.ftw-combo,#view-docs .doc-bank-picker>select{flex:1;min-width:180px}#view-docs .party-block>.field{margin-bottom:14px}
-#view-docs #d_items .ihead{display:none!important}#view-docs #d_items .irow-item,#view-docs #d_items .cols-pack:not(.ihead){padding:12px;margin:10px 0;border:1px solid var(--line,#ddd);border-radius:10px;background:var(--card,#fff)}
+#view-docs #d_items .ihead{display:none!important}#view-docs #d_items .irow-item,#view-docs #d_items .cols-pack:not(.ihead){padding:12px;margin:10px 0;border:1px solid var(--line,var(--night-rule,#ddd));border-radius:10px;background:var(--card,var(--paper,#fff))}
 #view-docs #d_items .irow-line,#view-docs #d_items .cols-pack:not(.ihead){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:10px;align-items:end}
-#view-docs #d_items .doc-item-field{display:flex;flex-direction:column;gap:5px;min-width:0;margin:0;font-size:12px}#view-docs #d_items .doc-item-field>span{color:var(--ink-soft,#64748b);font-weight:600}#view-docs #d_items .doc-item-field>input,#view-docs #d_items .doc-item-field>textarea{width:100%!important;min-width:0;box-sizing:border-box}
+#view-docs #d_items .doc-item-field{display:flex;flex-direction:column;gap:5px;min-width:0;margin:0;font-size:12px}#view-docs #d_items .doc-item-field>span{color:var(--ink-soft,var(--night-quiet,#64748b));font-weight:600}#view-docs #d_items .doc-item-field>input,#view-docs #d_items .doc-item-field>textarea{width:100%!important;min-width:0;box-sizing:border-box}
 #view-docs #d_items .field-name,#view-docs #d_items .field-description{grid-column:1/-1}#view-docs #d_items .field-parameters{width:100%;margin-top:10px}#view-docs #d_items .imgfile{display:none!important}#view-docs #d_items .imgbtn,#view-docs #d_items .delrow{width:36px;height:34px;margin:0}#view-docs #d_items .delrow{justify-self:end;grid-column:-2/-1}
 @media(max-width:480px){#view-docs #d_items .irow-line,#view-docs #d_items .cols-pack:not(.ihead){grid-template-columns:repeat(2,minmax(0,1fr))!important}#view-docs .docs-form{min-width:0}#view-docs .doc-bank-picker>.ftw-combo{flex-basis:100%}}
 #view-docs .docs-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#view-docs .docs-layout>*{min-width:0;max-width:100%;box-sizing:border-box}#view-docs .docs-form .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#view-docs .docs-form .field{min-width:0}#view-docs .docs-form input,#view-docs .docs-form textarea{max-width:100%;box-sizing:border-box}
 @media(max-width:1100px){#view-docs .docs-layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:480px){#view-docs .docs-form .form-grid{grid-template-columns:minmax(0,1fr)}#view-docs .docs-form .party-block{padding:12px}#view-docs .doc-settings{padding:10px}}
 
-.side-foot .data-status{display:flex;flex-direction:column;gap:4px;padding:8px 10px;font-size:11px;line-height:1.4;color:var(--muted,#94a3b8)}.side-foot .data-status time{font-variant-numeric:tabular-nums;font-size:12px;color:inherit}
+.side-foot .data-status{display:flex;flex-direction:column;gap:4px;padding:8px 10px;font-size:11px;line-height:1.4;color:var(--muted,var(--night-quiet,#94a3b8))}.side-foot .data-status time{font-variant-numeric:tabular-nums;font-size:12px;color:inherit}
 
-.order-items-editor .oi-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;border:1px solid var(--line,#ddd);border-radius:10px;padding:12px;margin:10px 0}.order-items-editor label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px}.order-items-editor .oi-wide{grid-column:1/-1}.order-items-editor input,.order-items-editor textarea{width:100%;min-width:0;box-sizing:border-box}.order-items-editor .oi-remove{justify-self:start}.oi-detail-table{overflow:auto}.oi-detail-table table{width:100%;min-width:540px;border-collapse:collapse}.oi-detail-table th,.oi-detail-table td{text-align:left;padding:10px;border-bottom:1px solid var(--line,#ddd)}.oi-detail-table th{white-space:nowrap}.oi-description{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--muted,#64748b);max-width:400px}.order-items-editor .items-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}#orderColumns{white-space:nowrap}
+.order-items-editor .oi-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;border:1px solid var(--line,var(--night-rule,#ddd));border-radius:10px;padding:12px;margin:10px 0}.order-items-editor label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px}.order-items-editor .oi-wide{grid-column:1/-1}.order-items-editor input,.order-items-editor textarea{width:100%;min-width:0;box-sizing:border-box}.order-items-editor .oi-remove{justify-self:start}.oi-detail-table{overflow:auto}.oi-detail-table table{width:100%;min-width:540px;border-collapse:collapse}.oi-detail-table th,.oi-detail-table td{text-align:left;padding:10px;border-bottom:1px solid var(--line,var(--night-rule,#ddd))}.oi-detail-table th{white-space:nowrap}.oi-description{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--muted,var(--night-quiet,#64748b));max-width:400px}.order-items-editor .items-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}#orderColumns{white-space:nowrap}
 @media(max-width:480px){.order-items-editor .oi-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 #view-orders>.stat-row{grid-template-columns:repeat(3,minmax(0,1fr))}#view-orders>.stat-row .sc-num{font-size:clamp(20px,2.5vw,30px);overflow-wrap:anywhere}#bmResult{font-size:13px;overflow-wrap:anywhere}#bmResult ul{padding-left:20px;max-height:200px;overflow:auto}@media(max-width:600px){#view-orders>.stat-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -140,18 +140,18 @@ html body .order-detail-link:focus-visible{outline:2px solid var(--brand);outlin
 html body #modal .modal-box--columns{width:min(620px,100%)}
 html body #modalForm:has(.col-cfg-compact){padding:16px 20px;scrollbar-gutter:auto}
 .col-cfg-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
-.col-cfg-summary,.col-cfg-hint{font-size:12px;color:var(--ink-soft,#64748b)}
-#colRenameToggle{border:0;background:transparent;color:var(--brand,#2563eb);font:inherit;font-size:12px;cursor:pointer;padding:6px}
+.col-cfg-summary,.col-cfg-hint{font-size:12px;color:var(--ink-soft,var(--night-quiet,#64748b))}
+#colRenameToggle{border:0;background:transparent;color:var(--brand,var(--night-info-text,#2563eb));font:inherit;font-size:12px;cursor:pointer;padding:6px}
 html body #modalForm .col-cfg-compact{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;max-height:50vh;overflow:auto}
-html body #modalForm .col-cfg-row{display:flex;flex-wrap:wrap;gap:6px;min-height:38px;padding:5px 8px;border:1px solid var(--line,#e2e8f0);border-radius:8px;box-sizing:border-box;background:var(--panel,#fff)}
+html body #modalForm .col-cfg-row{display:flex;flex-wrap:wrap;gap:6px;min-height:38px;padding:5px 8px;border:1px solid var(--line,var(--night-rule,#e2e8f0));border-radius:8px;box-sizing:border-box;background:var(--panel,var(--paper,#fff))}
 html body #modalForm .col-cfg-choice{display:flex;align-items:center;gap:8px;flex:1;min-width:0;margin:0;cursor:pointer}
-html body #modalForm .col-cfg-name{width:auto;flex:1;min-width:0;font-size:13px;font-weight:500;color:var(--ink,#1e293b)}
+html body #modalForm .col-cfg-name{width:auto;flex:1;min-width:0;font-size:13px;font-weight:500;color:var(--ink,var(--night-text,#1e293b))}
 html body #modalForm .col-cfg-row input[type=checkbox]{width:15px;height:15px;min-height:15px;margin:0;accent-color:var(--brand,#2563eb)}
 html body #modalForm .col-cfg-mv{flex-direction:row;gap:3px}
-html body #modalForm .col-cfg-mv button{width:26px;height:26px;min-height:26px;font-size:14px;line-height:1;border-color:transparent;background:var(--bg-2,#f8fafc)}
+html body #modalForm .col-cfg-mv button{width:26px;height:26px;min-height:26px;font-size:14px;line-height:1;border-color:transparent;background:var(--bg-2,var(--night-subtle,#f8fafc))}
 html body #modalForm .col-cfg-row .col-cfg-rename{display:none;flex-basis:100%;width:100%;padding:5px 8px;font-size:12px}
 html body #modalForm .col-cfg-edit-labels .col-cfg-rename:not(:disabled){display:block}
-.col-cfg-fixed{font-size:11px;color:var(--ink-soft,#94a3b8);padding:0 4px}
+.col-cfg-fixed{font-size:11px;color:var(--ink-soft,var(--night-quiet,#94a3b8));padding:0 4px}
 .col-cfg-hint{margin:10px 0 0}
 @media(max-width:540px){html body #modalForm .col-cfg-compact{grid-template-columns:minmax(0,1fr);max-height:48vh}html body #modalForm:has(.col-cfg-compact){padding:12px}.col-cfg-toolbar{gap:6px}}
 

@@ -1,15 +1,73 @@
-/* ===== 通用可检索下拉（ftw-combo）===== */
-.ftw-combo { position: relative; display: inline-flex; align-items: center; max-width: 100%; }
-.ftw-combo > input { width: 100%; min-width: 0; box-sizing: border-box; outline: none; }
-.ftw-combo > input::placeholder { color: #9aa4b2; }
-.ftw-combo-list {
-  position: fixed; z-index: 99999; background: #fff; color: #1f2937;
-  border: 1px solid #d0d5dd; border-radius: 8px; box-shadow: 0 8px 24px rgba(16,24,40,.14);
-  max-height: 240px; overflow: auto; min-width: 140px; padding: 4px; font-size: 13px;
+/* Shared CRM menu for editable fields, single choice selects and company suggestions. */
+.ftw-combo{position:relative;display:inline-flex;align-items:center;min-width:0;max-width:100%;width:100%}
+select[data-ftw-combo]{display:none!important}
+.ftw-combo>input{
+ width:100%;min-width:0;height:36px;font:inherit;font-size:13px;
+ border:1px solid var(--rule);border-radius:8px;color:var(--text);background:var(--paper);
+ padding:0 32px 0 11px;box-sizing:border-box;outline:0;overflow:hidden;text-overflow:ellipsis
 }
-.ftw-combo-item { padding: 6px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ftw-combo-item:hover, .ftw-combo-item.active { background: #eef4ff; }
-.ftw-combo-item.sel { color: #2563eb; font-weight: 600; }
-.ftw-combo-item.empty { color: #98a2b3; cursor: default; background: none; }
-
-.ftw-combo-list{overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+html[data-scheme] body .app .ftw-combo>input,
+html[data-scheme] body #modalForm .ftw-combo>input{padding-inline-end:32px}
+.ftw-combo::after{
+ content:"";position:absolute;right:14px;top:50%;width:6px;height:6px;
+ color:var(--quiet);border:solid currentColor;border-width:0 1.5px 1.5px 0;
+ transform:translateY(-70%) rotate(45deg);pointer-events:none
+}
+.ftw-combo:has([aria-expanded=true])::after{transform:translateY(-20%) rotate(225deg);color:var(--accent-text)}
+html[data-scheme] body .ftw-combo>input:disabled{cursor:not-allowed;background:var(--subtle)!important;color:var(--quiet)!important}
+html[data-scheme] body select[data-no-combo]:not([multiple]){
+ appearance:none;cursor:pointer;text-overflow:ellipsis
+}
+html[data-scheme] body select[data-no-combo]:not([multiple]):not(.sel>select:has(~svg)){
+ background-image:var(--ftw-chevron);background-position:right 10px center;background-repeat:no-repeat;background-size:14px;
+ padding-right:30px
+}
+html[data-scheme]{
+ --ftw-chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23566984' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+}
+html[data-scheme=dark]{
+ --ftw-chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23b6c5db' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+}
+html[data-scheme] body select[data-no-combo]:disabled{cursor:not-allowed}
+html[data-scheme] body #modalForm .inq-link-panel :is(.ftw-combo>input,select[data-no-combo]){
+ height:39px;border-radius:8px;border:1px solid var(--rule);background-color:var(--paper);
+ color:var(--text);font-size:14px;padding-left:11px;padding-right:33px;
+}
+html[data-scheme] body #modalForm .inq-link-panel :is(input,select):focus,
+html[data-scheme] body select[data-no-combo][aria-expanded=true]{
+ outline:0;border-color:var(--accent-text);box-shadow:0 0 0 3px var(--ring)
+}
+html[data-scheme] body>.ftw-combo-list{
+ position:fixed;z-index:2147483000;box-sizing:border-box;isolation:isolate;
+ margin:0;width:max-content;min-width:0;max-width:calc(100vw - 16px);max-height:292px;
+ overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y;
+ background:var(--raised);color:var(--text);border:1px solid var(--rule);border-radius:11px;
+ box-shadow:0 10px 28px #0e19301c,0 2px 6px #0e19300c;
+ padding:5px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--quiet) 40%,transparent) transparent;
+ font:normal 13.5px/1.45 var(--sans);letter-spacing:0;text-align:left
+}
+html[data-scheme=dark] body>.ftw-combo-list{box-shadow:0 10px 35px #0005,0 2px 6px #0002}
+.ftw-combo-list .ftw-combo-item{
+ display:flex;align-items:center;gap:12px;padding:8px 11px;min-height:36px;border-radius:7px;
+ box-sizing:border-box;cursor:pointer;user-select:none;white-space:normal;color:var(--secondary)
+}
+.ftw-combo-list .ftw-combo-item>span{min-width:0;overflow-wrap:anywhere;flex:1}
+.ftw-combo-list .ftw-combo-item:not(.empty)::after{
+ content:"";width:5px;height:10px;flex:none;border:solid transparent;border-width:0 1.8px 1.8px 0;
+ transform:translate(-2px,-1px) rotate(45deg)
+}
+.ftw-combo-list .ftw-combo-item.sel{color:var(--accent-text);font-weight:600}
+.ftw-combo-list .ftw-combo-item.sel::after{border-color:currentColor}
+.ftw-combo-list .ftw-combo-item.active{background:var(--wash);color:var(--accent-text)}
+@media(hover:hover){
+ .ftw-combo-list .ftw-combo-item:not(.empty):not([aria-disabled=true]):hover{background:var(--wash);color:var(--accent-text)}
+ .ftw-combo-list:has([role=option]:hover) .ftw-combo-item.active:not(:hover){background:transparent}
+}
+.ftw-combo-list .ftw-combo-item.empty,.ftw-combo-list .ftw-combo-group{cursor:default;font-size:13px;color:var(--quiet);padding:9px 11px}
+.ftw-combo-list .ftw-combo-group{font-size:12px;font-weight:600}
+.ftw-combo-list .ftw-combo-item[aria-disabled=true]{color:var(--low);cursor:not-allowed}
+@media(pointer:coarse){.ftw-combo-list .ftw-combo-item{min-height:44px}}
+@media print{.ftw-combo-list{display:none!important}}
+html[data-scheme] body :is(select[data-no-combo],.ftw-combo>input,.ftw-combo-item){-webkit-tap-highlight-color:transparent}
+html[data-scheme] body .app main select[data-no-combo][aria-expanded=true]{outline:0;border-color:var(--accent-text);box-shadow:0 0 0 3px var(--ring)}
+html[data-scheme] body .app main select[data-no-combo]:focus-visible{outline-offset:1px}

@@ -18,8 +18,10 @@ async function ftwDashLoad(source, loader) {
     clearTimeout(dashFeedbackTimer);
     dashFeedbackTimer = setTimeout(() => {
       if (typeof renderDashKpis === 'function') renderDashKpis();
-      if (typeof renderTodoList === 'function') renderTodoList();
-      if (typeof renderRevenueTrend === 'function') renderRevenueTrend();
+      if (document.getElementById('view-dashboard')?.classList.contains('active')) {
+        if (typeof renderTodoList === 'function') renderTodoList();
+        if (typeof renderRevenueTrend === 'function') renderRevenueTrend();
+      }
       ftwDashFeedback();
     }, 0);
   }
@@ -32,6 +34,7 @@ function ftwDashFeedback() {
   const coreStatus = dashStatus(['core']);
   window.ftwClientFeedback?.(coreStatus);
   window.loadProdStats?.();
+  if (!document.getElementById('view-dashboard')?.classList.contains('active')) return;
   const groups = [
     ['#statFollow', ['inquiries']], ['#statQuotes', ['quotes']],
     ['#statClients', ['core']], ['#statTasksToday', ['tasks']],

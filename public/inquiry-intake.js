@@ -18,7 +18,8 @@
       const result=await request('/api/inquiry-drafts?status='+document.getElementById('inqDraftStatus').value+'&page='+page+'&limit=20');
       if(currentUser?.id!==actor)return;
       rows=result.items;
-      box.innerHTML=rows.length?`<div class="table-wrap"><table class="sales-table inq-draft-table"><thead><tr><th>来源 / 收到日期</th><th>客户 / 产品候选</th><th>负责人</th><th>状态</th><th>缺失项</th><th>操作</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${e(sourceLabel(row.source))}${row.isTest?' <span class="inq-draft-test">测试</span>':''}<div class="muted">${e(row.receivedAt||'来源日期未知')}</div></td><td><b>${e(row.fields.clientName||'客户待核对')}</b><div>${e(row.fields.product||'需求待核对')}</div></td><td>${e(row.ownerName)}</td><td>${e(status(row))}${row.sourceUpdates?.length?'<div class="muted">来源有后续内容</div>':''}</td><td>${e(row.missingFields.map(k=>({clientName:'客户',product:'产品',receivedAt:'日期'}[k])).join('、')||'核对原文')}</td><td><button class="btn-mini" type="button" data-draft-id="${e(row.id)}">核对</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">当前没有草稿。可通过 MCP 接入保存来源信息。</div>';
+      const clientFor=window.FTWClientCode?.index(typeof clients==='undefined'?[]:clients);
+      box.innerHTML=rows.length?`<div class="table-wrap"><table class="sales-table inq-draft-table"><thead><tr><th>来源 / 收到日期</th><th>客户 / 产品候选</th><th>负责人</th><th>状态</th><th>缺失项</th><th>操作</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${e(sourceLabel(row.source))}${row.isTest?' <span class="inq-draft-test">测试</span>':''}<div class="muted">${e(row.receivedAt||'来源日期未知')}</div></td><td><b>${e(row.fields.clientName||'客户待核对')}</b>${row.clientId?`<div class="muted">${e(window.FTWClientCode?.label(clientFor(row)))}</div>`:''}<div>${e(row.fields.product||'需求待核对')}</div></td><td>${e(row.ownerName)}</td><td>${e(status(row))}${row.sourceUpdates?.length?'<div class="muted">来源有后续内容</div>':''}</td><td>${e(row.missingFields.map(k=>({clientName:'客户',product:'产品',receivedAt:'日期'}[k])).join('、')||'核对原文')}</td><td><button class="btn-mini" type="button" data-draft-id="${e(row.id)}">核对</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">当前没有草稿。可通过 MCP 接入保存来源信息。</div>';
       box.querySelectorAll('[data-draft-id]').forEach(button=>button.onclick=()=>openReview(button.dataset.draftId));
       document.getElementById('inqDraftPage').textContent=`共 ${result.total} 条 · 第 ${page} 页`;
       document.getElementById('inqDraftPrev').disabled=page<=1;
@@ -33,12 +34,13 @@
       const field=(key,label,type='text')=>`<div class="field"><label>${label}</label><input data-draft-field="${key}" type="${type}" ${type==='number'?'min="0" step="0.01"':''} value="${e(row.fields[key]??'')}" /></div>`;
       const clientsList=typeof clients!=='undefined'?clients:[];
       const inquiriesList=typeof getAllInquiries==='function'?getAllInquiries():[];
+      const clientFor=window.FTWClientCode?.index(clientsList);
       const readonly=row.status!=='pending';
       openModal('询盘草稿 · '+status(row),`
         <div class="inq-draft-info">${e(row.ownerName)} · ${e(sourceLabel(row.source))} · 版本 ${row.version}${row.isTest?' · <strong>测试草稿：仅供核对，不能登记为正式询盘</strong>':''}</div>
         <details open class="inq-draft-source"><summary>来源原文</summary><pre>${e(row.rawText)}</pre>${(row.sourceUpdates||[]).map(update=>`<details><summary>后续内容 · ${e(date(update.observedAt))}</summary><pre>${e(update.rawText)}</pre></details>`).join('')}</details>
         <div class="form-grid">
-          <div class="field full"><label>关联已有客户（可选）</label><select id="idraftClient"><option value="">暂不关联客户档案</option>${clientsList.map(client=>`<option value="${e(client.id)}" ${client.id===row.clientId?'selected':''}>${e(client.company)}</option>`).join('')}</select></div>
+          <div class="field full"><label>关联已有客户（可选）</label><select id="idraftClient"><option value="">暂不关联客户档案</option>${clientsList.map(client=>`<option value="${e(client.id)}" data-client-id="${e(client.id)}" ${client.id===row.clientId?'selected':''}>${e(client.company)}${client.clientCode?' · '+e(client.clientCode):''}</option>`).join('')}</select></div>
           ${field('clientName','客户名称 / 联系人')}${field('country','国家')}${field('contactName','联系人')}${field('contactEmail','邮箱')}${field('contactPhone','电话')}${field('product','产品需求')}
           <div class="field full"><label>型号 / 规格</label><textarea data-draft-field="model" rows="3">${e(row.fields.model||'')}</textarea></div>
           ${field('expectedAmount','预计总金额（未知留空）','number')}${field('currency','币种（未知留空）')}
@@ -47,7 +49,7 @@
         </div>
         ${readonly?`<div class="inq-draft-info">${e(row.processedByName||'')} · ${e(date(row.processedAt))}${row.inquiryId?' · 询盘 '+e(row.inquiryId):''}${row.dismissReason?' · '+e(row.dismissReason):''}</div>`:`
         <div class="inq-draft-review-actions"><button type="button" class="btn-primary" id="idraftConfirm" ${row.isTest?'disabled':''}>确认登记询盘</button><button type="button" class="btn-ghost" id="idraftSave">保存草稿</button></div>
-        <details class="inq-draft-source"><summary>关联已有询盘</summary><div class="field"><select id="idraftInquiry"><option value="">请选择，客户相同不代表询盘相同</option>${inquiriesList.map(inquiry=>`<option value="${e(inquiry.id)}">${e(inquiry.clientName||inquiry.contactName)} · ${e(inquiry.product)} · ${e(inquiry.status)}</option>`).join('')}</select></div><button class="btn-ghost" type="button" id="idraftLink" ${row.isTest?'disabled':''}>核对后关联</button></details>
+        <details class="inq-draft-source"><summary>关联已有询盘</summary><div class="field"><select id="idraftInquiry"><option value="">请选择，客户相同不代表询盘相同</option>${inquiriesList.map(inquiry=>`<option value="${e(inquiry.id)}" data-client-id="${e(clientFor?.(inquiry)?.id||inquiry.clientId||'')}">${e(inquiry.clientName||inquiry.contactName)} · ${e(inquiry.product)} · ${e(inquiry.status)}</option>`).join('')}</select></div><button class="btn-ghost" type="button" id="idraftLink" ${row.isTest?'disabled':''}>核对后关联</button></details>
         <details class="inq-draft-source"><summary>标记为非询盘</summary><div class="field"><input id="idraftReason" placeholder="填写原因，例如：纯问候、旧订单跟进、测试完成" /></div><button class="btn-ghost" type="button" id="idraftDismiss">确认标记</button></details>`}
         <div class="muted" id="idraftMessage" role="status"></div>
       `,{plain:true,wide:true,noFooter:true});

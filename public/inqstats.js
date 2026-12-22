@@ -23,8 +23,9 @@ function isbCountryLabel(country) {
   var aliasCount={},merged=[];
   function refreshRecords(){
     TODAY=todayStr();aliasCount={};
+    const lookup = window.FTWClientCode?.index(typeof clients==='undefined'?[]:clients);
     ALL=(window.getAllInquiries?.()||[]).map(raw=>{
-      const amount=Number(raw.expectedAmount),q={id:raw.id,c:raw.clientName||raw.contactName||'未填客户',p:raw.product||'',k:raw.country||'',kc:isbCountryLabel(raw.country),srcN:raw.source||'未填',d:raw.receivedAt||'',o:orderOwnerKey(raw),ownerLabel:clientOwnerLabel(raw),s:raw.status||'新询盘',nf:raw.nextFollowAt||'',a:Number.isFinite(amount)&&amount>0?amount:null,cur:raw.currency||'CNY'};
+      const amount=Number(raw.expectedAmount),q={archive:lookup?.(raw),id:raw.id,c:raw.clientName||raw.contactName||'未填客户',p:raw.product||'',k:raw.country||'',kc:isbCountryLabel(raw.country),srcN:raw.source||'未填',d:raw.receivedAt||'',o:orderOwnerKey(raw),ownerLabel:clientOwnerLabel(raw),s:raw.status||'新询盘',nf:raw.nextFollowAt||'',a:Number.isFinite(amount)&&amount>0?amount:null,cur:raw.currency||'CNY'};
       if(!STG[q.s]){STG[q.s]={k:'lost',c:'#9aa0b2'};ORDER.push(q.s);}
       q.cny=q.a==null?null:q.cur==='CNY'?q.a:toCNY(q.a,q.cur);
       q.iss=[];
@@ -91,8 +92,11 @@ function isbCountryLabel(country) {
     $('#isbGroups').innerHTML='<div><span>推进中</span><b class="num">'+act.length+'<small>'+fmtW(sumCNY(act))+'元</small></b></div><div><span>已成交</span><b class="num">'+won.length+'<small>'+fmtW(sumCNY(won))+'元</small></b></div><div><span>已关闭（暂缓 / 无效）</span><b class="num">'+cl.length+'<small>条</small></b></div>';
     var stg=ORDER.map(function(s){return {s:s,n:cnt(R,function(q){return q.s===s}),a:sumCNY(R.filter(function(q){return q.s===s}))}}).filter(function(x){return x.n});
     var river=$('#flowStageRiver');river.classList.toggle('dim',!!F.s);
-    river.innerHTML=stg.length?stg.map(function(x){return '<button style="flex:'+x.n+';background:'+STG[x.s].c+'" class="'+(F.s===x.s?'on':'')+'" aria-pressed="'+(F.s===x.s)+'" aria-label="'+x.s+' '+x.n+' 条" data-s="'+x.s+'" data-flow-stage="'+x.s+'" title="'+x.s+' '+x.n+' 条"><b>'+x.n+'</b><span>'+x.s+'</span></button>'}).join(''):'<div class="empty" style="padding:10px;flex:1">没有符合条件的询盘</div>';
-    $('#isbStageLegend').innerHTML=stg.map(function(x){return '<span><i style="background:'+STG[x.s].c+'"></i>'+x.s+' '+x.n+(x.a?'<span class="amt">'+fmtW(x.a)+'</span>':'')+'</span>'}).join('');
+    const count=stg.reduce((a,x)=>a+x.n,0);
+    river.innerHTML=count?stg.map(x=>'<button type="button" data-s="'+esc(x.s)+'" data-flow-stage="'+esc(x.s)+'" style="flex:'+x.n+';background:'+CrmViz.stage(x.s)+'" aria-pressed="'+(F.s===x.s)+'" title="'+esc(x.s)+' '+x.n+'" aria-label="'+esc(x.s)+' '+x.n+'"></button>').join(''):'<div class="empty">暂无询盘</div>';
+    const legend=$('#isbStageLegend');
+    legend.innerHTML=stg.map(x=>'<button type="button" data-s="'+esc(x.s)+'" aria-pressed="'+(F.s===x.s)+'"><i style="background:'+CrmViz.stage(x.s)+'"></i>'+esc(x.s)+' <strong>'+x.n+'</strong>'+(x.a?' <small>¥'+fmtW(x.a)+'</small>':'')+'</button>').join('');
+    legend.onclick=e=>{const b=e.target.closest('button[data-s]');if(b)setF('s',b.dataset.s)};
     river.onclick=function(e){var b=e.target.closest('button');if(b)setF('s',b.dataset.s)};
   }
 
@@ -125,20 +129,15 @@ function isbCountryLabel(country) {
     var keys=[];var begin=new Date(new Date().getFullYear(),new Date().getMonth()-11,1),y0=F.y?+F.y:begin.getFullYear(),m0=F.y?1:begin.getMonth()+1,cnt=12;
     for(var i=0;i<cnt;i++){var y=y0+Math.floor((m0-1+i)/12),m=(m0-1+i)%12+1;keys.push(y+'-'+String(m).padStart(2,'0'))}
     var data=keys.map(function(k){var a=R.filter(function(q){return q.d.slice(0,7)===k});return {k:k,n:a.length,w:a.filter(function(q){return q.s==='成交'}).length}});
-    var max=Math.max(5,Math.ceil(Math.max.apply(null,data.map(function(d){return d.n}))/10)*10);
-    var W=720,H=230,pl=28,pb=34,pt=18,bw=(W-pl)/data.length,g='';
-    for(var v=0;v<=max;v+=max/5){var y=pt+(H-pt-pb)*(1-v/max);g+='<line class="gl" x1="'+pl+'" x2="'+W+'" y1="'+y+'" y2="'+y+'"/><text class="ax" x="'+(pl-6)+'" y="'+(y+4)+'" text-anchor="end">'+v+'</text>'}
-    var cols=data.map(function(d,i){var x=pl+i*bw,h1=(H-pt-pb)*d.n/max,h2=(H-pt-pb)*d.w/max,w=bw*.5,x0=x+bw*.25,sel=F.m&&d.k.slice(5,7)===F.m&&(!F.y||d.k.slice(0,4)===F.y);
-      return '<g class="col'+(sel?' sel':'')+'" tabindex="0" role="button" aria-pressed="'+sel+'" aria-label="'+d.k+'：询盘 '+d.n+' 条，成交 '+d.w+' 条" data-k="'+d.k+'" data-isb-month="'+d.k+'"><rect x="'+x+'" y="'+pt+'" width="'+bw+'" height="'+(H-pt-pb)+'" fill="transparent"/>'+
-      '<rect class="b1" x="'+x0+'" y="'+(H-pb-h1)+'" width="'+w+'" height="'+Math.max(h1,d.n?2:0)+'" rx="2"/>'+(d.w?'<rect class="b2" x="'+x0+'" y="'+(H-pb-h2)+'" width="'+w+'" height="'+h2+'" rx="2"/>':'')+
-      (d.n?'<text class="lab" x="'+(x0+w/2)+'" y="'+(H-pb-h1-6)+'" text-anchor="middle">'+d.n+'</text>':'')+
-      '<text class="ax" x="'+(x0+w/2)+'" y="'+(H-pb+15)+'" text-anchor="middle">'+(+d.k.slice(5,7))+'月</text>'+((i===0||d.k.slice(5,7)==='01')?'<text class="ax" x="'+(x0+w/2)+'" y="'+(H-pb+29)+'" text-anchor="middle">'+d.k.slice(0,4)+'</text>':'')+'</g>'}).join('');
-    $('#isbTrend').innerHTML='<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-label="月度询盘柱状图">'+g+cols+'</svg>';
-    var mc=$('#isbTrend');mc.scrollLeft=mc.scrollWidth;
-    var svg=$('#isbTrend svg');
-    function pick(el){var k=el.dataset.k;if(F.m===k.slice(5,7)&&F.y===k.slice(0,4)){F.m='';F.y=''}else{F.y=k.slice(0,4);F.m=k.slice(5,7)}page=1;render()}
-    svg.addEventListener('click',function(e){var c=e.target.closest('.col');if(c)pick(c)});
-    svg.addEventListener('keydown',function(e){var c=e.target.closest('.col');if(c&&(e.key==='Enter'||e.key===' ')){e.preventDefault();var k=c.dataset.k;pick(c);var n=$('#isbTrend .col[data-k="'+k+'"]');n&&n.focus()}});
+    const target=$('#isbTrend'),chosen=data.find(d=>d.k.slice(5)===F.m&&(!F.y||F.y===d.k.slice(0,4)));
+    target.innerHTML=CrmViz.timeline(data.map(d=>({...d,value:d.n})),{type:'inquiry',interactive:true,selected:chosen?.k,title:'月度询盘与成交'});
+    target.onclick=e=>{
+      const b=e.target.closest('[data-isb-month]');if(!b)return;
+      const k=b.dataset.isbMonth;
+      if(k.slice(5)===F.m&&k.slice(0,4)===F.y){F.m='';F.y=''}else{F.m=k.slice(5);F.y=k.slice(0,4)}
+      page=1;render();
+      if(e.detail===0)target.querySelector('[data-isb-month="'+k+'"]')?.focus({preventScroll:true});
+    };
   }
 
   function stages(R){
@@ -147,18 +146,10 @@ function isbCountryLabel(country) {
     var P=[['新询盘',['新询盘'],'#5B8CFF'],['已报价',['已报价'],'#F4B740'],['跟进中',['等回复','谈判中'],'#36C2A0'],['成交',['成交'],'#2BB673'],['暂缓',['暂缓'],'#F28C4B'],['无效/输单',['无效','输单'],'#EF5A5A']];
     Object.keys(STG).forEach(function(s){if(!P.some(function(p){return p[1].indexOf(s)>-1}))P[4][1].push(s)});
     var rows=P.map(function(p){var a=R.filter(function(q){return p[1].indexOf(q.s)>-1});return {t:p[0],k:p[1].join('|'),c:p[2],n:a.length,a:sumCNY(a)}});
-    var max=Math.max.apply(null,rows.map(function(x){return x.n}).concat([1])),C=150,R0=30,R1=128,rr=14,f=function(v){return v.toFixed(1)};
-    var pt=function(a,r){return [C+r*Math.sin(a),C-r*Math.cos(a)]};
-    var defs='',petals=rows.map(function(x,i){
-      var a0=i*Math.PI/3-Math.PI/6+.075,a1=a0+Math.PI/3-.15,am=(a0+a1)/2,ri=R0+rr*.6,ro=R1-rr,p1=pt(am,ri),p2=pt(a0+.06,ro),p3=pt(a1-.06,ro);
-      var d='M'+f(p1[0])+' '+f(p1[1])+'L'+f(p2[0])+' '+f(p2[1])+'A'+ro+' '+ro+' 0 0 1 '+f(p3[0])+' '+f(p3[1])+'Z',on=F.s===x.k,glow=pt(am,R0+22),lab=pt(am,(R0+R1)/2+8),op=x.n?.3+.5*x.n/max:0;
-      defs+='<mask id="cvm'+i+'" maskUnits="userSpaceOnUse" x="0" y="0" width="300" height="300"><path d="'+d+'" fill="#fff" stroke="#fff" stroke-width="28" stroke-linejoin="round"/></mask>';
-      return '<g class="pt'+(on?' on':'')+(F.s&&!on?' dim':'')+'" role="button" tabindex="0" aria-pressed="'+on+'" data-s="'+esc(x.k)+'" aria-label="'+esc(x.t)+' '+x.n+' 条" style="--c:'+x.c+'"><title>'+esc(x.t)+' '+x.n+' 条 · '+Math.round(x.n/n*100)+'%'+(x.a?' · 预计 '+fmtCNY(x.a):'')+'</title><path class="base" d="'+d+'"/><g mask="url(#cvm'+i+')"><circle class="heat" cx="'+f(glow[0])+'" cy="'+f(glow[1])+'" r="'+f(26+30*x.n/max)+'" fill="'+x.c+'" fill-opacity="'+op.toFixed(2)+'" filter="url(#cvblur)"/></g><text x="'+f(lab[0])+'" y="'+f(lab[1]-2)+'" class="pn">'+x.n+'</text><text x="'+f(lab[0])+'" y="'+f(lab[1]+15)+'" class="pl">'+esc(x.t)+'</text></g>';
-    }).join('');
-    var won=rows[3].n,valid=n-cnt(R,function(q){return q.s==='无效'}),quoted=rows[1].n+rows[2].n+won+cnt(R,function(q){return q.s==='输单'}),fresh=rows[0].n;
-    el.innerHTML='<div class="cv-wrap"><svg class="cv-flower" viewBox="0 0 300 300" role="group" aria-label="询盘阶段转化图"><defs><filter id="cvblur" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="300"><feGaussianBlur stdDeviation="16"/></filter>'+defs+'</defs>'+petals+'</svg><div class="cv-side"><div class="cv-big"><b class="num">'+n+'</b><span>条询盘</span></div><div class="cv-line"><div class="cv-h"><b class="num">'+pct(won,quoted,0)+'</b> 报价转化</div><p>进入报价的 '+quoted+' 条中成交 '+won+' 条 · 有效转化 '+pct(won,valid,0)+'</p></div>'+(fresh?'<button class="cv-cta" data-s="新询盘">跟进 '+fresh+' 条新询盘 <span aria-hidden="true">→</span></button>':'<span class="cv-done">新询盘已全部跟进</span>')+'</div></div>';
-    el.onclick=function(e){var b=e.target.closest('[data-s]');if(b){if(b.classList.contains('cv-cta'))F.s='';setF('s',b.dataset.s)}};
-    el.onkeydown=function(e){var b=e.target.closest('g[data-s]');if(b&&(e.key==='Enter'||e.key===' ')){e.preventDefault();setF('s',b.dataset.s)}};
+    const won=rows[3].n,valid=n-cnt(R,q=>q.s==='无效'),quoted=rows[1].n+rows[2].n+won+cnt(R,q=>q.s==='输单');
+    el.innerHTML='<div class="vz-convert"><div class="vz-fin-h">'+CrmViz.stat('进入报价',quoted)+CrmViz.stat('成交',won,'var(--vz-success)')+CrmViz.stat('报价转化',pct(won,quoted,0))+CrmViz.stat('有效转化',pct(won,valid,0))+'</div>'+
+      CrmViz.rank(rows.map(x=>({name:x.t,key:x.k,n:x.n,color:CrmViz.stage(x.t)})),{attr:'data-s',selected:F.s})+'</div>';
+    el.onclick=e=>{const b=e.target.closest('button[data-s]');if(b)setF('s',b.dataset.s)};
   }
 
   function sources(){
@@ -166,7 +157,7 @@ function isbCountryLabel(country) {
     var rows=uniqR(R,function(q){return q.srcN}).map(function(x){var w=cnt(R,function(q){return q.srcN===x[0]&&q.s==='成交'});return {k:x[0],n:x[1],w:w,r:w/x[1]}});
     rows.sort(srcSort==='n'?function(a,b){return b.n-a.n||b.r-a.r}:function(a,b){return b.r-a.r||b.n-a.n});
     var max=Math.max.apply(null,rows.map(function(x){return x.n}).concat([1]));
-    $('#isbSourceTable').innerHTML='<thead><tr><th>来源</th><th>询盘</th><th class="r">成交</th><th class="r">成交率</th></tr></thead><tbody>'+(rows.length?rows.map(function(x){return '<tr class="click'+(F.src===x.k?' on':'')+'" tabindex="0" data-v="'+esc(x.k)+'"><td>'+esc(x.k)+'</td><td><span class="vol"><i style="width:'+(x.n/max*120)+'px"></i><span class="numc">'+x.n+'</span></span></td><td class="r numc">'+x.w+'</td><td class="r"><span class="rate'+(x.n>=5&&x.r>=.1?' hi':'')+'">'+Math.round(x.r*100)+'%</span>'+(x.n<5?'<span class="small">样本少</span>':'')+'</td></tr>'}).join(''):'<tr><td colspan="4" class="empty">没有数据</td></tr>')+'</tbody>';
+    $('#isbSourceTable').innerHTML='<thead><tr><th>来源</th><th>询盘</th><th class="r">成交</th><th class="r">成交率</th></tr></thead><tbody>'+(rows.length?rows.map(function(x){return '<tr class="click'+(F.src===x.k?' on':'')+'" tabindex="0" data-v="'+esc(x.k)+'"><td>'+esc(x.k)+'</td><td><span class="vol"><i style="width:'+(x.n/max*100+'%')+'"></i><span class="numc">'+x.n+'</span></span></td><td class="r numc">'+x.w+'</td><td class="r"><span class="rate'+(x.n>=5&&x.r>=.1?' hi':'')+'">'+Math.round(x.r*100)+'%</span>'+(x.n<5?'<span class="small">样本少</span>':'')+'</td></tr>'}).join(''):'<tr><td colspan="4" class="empty">没有数据</td></tr>')+'</tbody>';
     bindRows('#isbSourceTable','src');
   }
   $('#isbSourceSort').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;srcSort=b.dataset.k;$$('#isbSourceSort button').forEach(function(x){x.setAttribute('aria-pressed',x===b)});sources()});
@@ -175,22 +166,21 @@ function isbCountryLabel(country) {
     var R=ALL.filter(function(q){return match(q,'o')});
     var rows=uniqR(R,function(q){return q.o}).map(function(x){var a=R.filter(function(q){return q.o===x[0]});return {k:x[0],n:x[1],act:cnt(a,function(q){return ACTIVE.indexOf(q.s)>-1}),w:cnt(a,function(q){return q.s==='成交'}),late:cnt(a,function(q){return q.late})}});
     $('#isbOwnerTable').innerHTML='<thead><tr><th>负责人</th><th class="r">询盘</th><th class="r">推进中</th><th class="r">成交</th><th class="r">成交率</th><th class="r">逾期</th></tr></thead><tbody>'+rows.map(function(x){return '<tr class="click'+(F.o===x.k?' on':'')+'" tabindex="0" data-v="'+esc(x.k)+'"><td>'+(x.k==='__unassigned__'?'<span class="tag t-bad">未分配</span>':esc(ownerLabel(x.k)))+'</td><td class="r numc">'+x.n+'</td><td class="r numc">'+x.act+'</td><td class="r numc">'+x.w+'</td><td class="r"><span class="rate'+(x.n>=5&&x.w/x.n>=.1?' hi':'')+'">'+Math.round(x.w/x.n*100)+'%</span></td><td class="r">'+(x.late?'<span class="tag t-bad">'+x.late+'</span>':'<span class="numc" style="color:var(--faint)">0</span>')+'</td></tr>'}).join('')+'</tbody>';
-    ownerRadar(R,rows);
+    ownerMatrix(R,rows);
     bindRows('#isbOwnerTable','o');
   }
-  function ownerRadar(R,rows){
-    var el=$('#isbOwnerRadar'),COL=['#4C7DFF','#21B8A6','#F2A23A','#9B7BE8'];
-    var L=rows.filter(function(x){return x.k!=='__unassigned__'&&x.n>=3}).slice(0,4).map(function(x){var a=R.filter(function(q){return q.o===x.k});return {k:x.k,name:ownerLabel(x.k),v:[x.n,x.act/x.n,x.w/x.n,x.act?1-x.late/x.act:1,sumCNY(a.filter(function(q){return q.s==='成交'}))],raw:[x.n+' 条',pct(x.act,x.n),pct(x.w,x.n),x.act?pct(x.act-x.late,x.act):'—',fmtW(sumCNY(a.filter(function(q){return q.s==='成交'})))+'元']}});
-    if(L.length<2){el.innerHTML='';el.hidden=true;return}
+  function ownerMatrix(R,rows){
+    var el=$('#isbOwnerRadar');
+    const people=rows.filter(x=>x.k!=='__unassigned__').map(x=>({...x,amount:sumCNY(R.filter(q=>q.o===x.k&&q.s==='成交'))}));
+    if(!people.length){el.hidden=true;el.innerHTML='';return}
+    const maxN=Math.max(...people.map(x=>x.n),1),maxC=Math.max(...people.map(x=>x.amount),1);
+    const metric=(txt,p)=>'<span class="vz-tile" style="--weight:'+Math.round(5+Math.max(0,Math.min(1,p))*25)+'%">'+esc(txt)+'</span>';
     el.hidden=false;
-    var AX=['询盘量','推进率','成交率','按时跟进','成交金额'],M=AX.map(function(_,i){return Math.max.apply(null,L.map(function(o){return o.v[i]}))||1});
-    var W=360,H=250,cx=180,cy=124,RR=86,at=function(i,r){var a=-Math.PI/2+i*2*Math.PI/5;return [cx+r*Math.cos(a),cy+r*Math.sin(a)]},f=function(v){return v.toFixed(1)};
-    var rings=[.25,.5,.75,1].map(function(t){return '<circle cx="'+cx+'" cy="'+cy+'" r="'+f(RR*t)+'"/>'}).join('');
-    var spokes=AX.map(function(_,i){var p=at(i,RR);return '<line x1="'+cx+'" y1="'+cy+'" x2="'+f(p[0])+'" y2="'+f(p[1])+'"/>'}).join('');
-    var labs=AX.map(function(t,i){var p=at(i,RR+16),an=Math.abs(p[0]-cx)<4?'middle':p[0]>cx?'start':'end';return '<text x="'+f(p[0])+'" y="'+f(p[1]+(p[1]<cy-RR?-2:p[1]>cy+10?10:4))+'" text-anchor="'+an+'">'+t+'</text>'}).join('');
-    var polys=L.map(function(o,j){var on=F.o===o.k,dim=F.o&&!on,pts=o.v.map(function(v,i){return at(i,Math.max(.04,v/M[i])*RR).map(f).join(',')}).join(' ');return '<polygon class="op'+(on?' on':'')+(dim?' dim':'')+'" points="'+pts+'" fill="'+COL[j]+'" stroke="'+COL[j]+'"><title>'+esc(o.name)+'：'+AX.map(function(t,i){return t+' '+o.raw[i]}).join(' · ')+'</title></polygon>'+o.v.map(function(v,i){var p=at(i,Math.max(.04,v/M[i])*RR);return '<circle class="od'+(dim?' dim':'')+'" cx="'+f(p[0])+'" cy="'+f(p[1])+'" r="3" stroke="'+COL[j]+'"/>'}).join('')}).join('');
-    el.innerHTML='<svg class="or-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="业务员多维对比"><g class="gr">'+rings+spokes+'</g>'+polys+'<g class="ax">'+labs+'</g></svg><div class="or-key">'+L.map(function(o,j){return '<button data-v="'+esc(o.k)+'" aria-pressed="'+(F.o===o.k)+'" class="'+(F.o===o.k?'on':'')+'"><i style="background:'+COL[j]+'"></i>'+esc(o.name)+'</button>'}).join('')+'<span>各维度以表现最好的业务员为满分 · 悬停看实际值</span></div>';
-    el.onclick=function(e){var b=e.target.closest('button[data-v]');if(b)setF('o',b.dataset.v)};
+    el.innerHTML='<div class="vz-matrix"><div><span>负责人</span><span>询盘量</span><span>推进率</span><span>成交率</span><span>按时跟进</span><span>成交额</span></div>'+
+      people.map(x=>'<button type="button" data-v="'+esc(x.k)+'" aria-pressed="'+(F.o===x.k)+'"><span>'+esc(ownerLabel(x.k))+'</span>'+
+        metric(x.n,x.n/maxN)+metric(pct(x.act,x.n),x.act/x.n)+metric(pct(x.w,x.n),x.w/x.n)+metric(x.act?pct(x.act-x.late,x.act):'—',x.act?1-x.late/x.act:0)+metric('¥'+CrmViz.compact(x.amount),x.amount/maxC)+'</button>').join('')+
+      '</div><p class="vz-note">颜色越深数值越高，点击负责人筛选询盘</p>';
+    el.onclick=e=>{const b=e.target.closest('[data-v]');if(b)setF('o',b.dataset.v)};
   }
   function bindRows(t,k){var el=$(t);el.onclick=function(e){var r=e.target.closest('tr.click');if(r)setF(k,r.dataset.v)};el.onkeydown=function(e){var r=e.target.closest('tr.click');if(r&&(e.key==='Enter'||e.key===' ')){e.preventDefault();setF(k,r.dataset.v);var n=$(t+' tr[data-v="'+CSS.escape(r.dataset.v)+'"]');n&&n.focus()}}}
 
@@ -208,7 +198,7 @@ function isbCountryLabel(country) {
 
   var COLS=[['c','客户 / 产品'],['kc','国家'],['srcN','来源'],['d','收到日期'],['o','负责人'],['s','状态'],['cny','预计金额'],['flag','提醒']];
   function detail(R){
-    var rows=R.filter(function(q){return !dq||(q.c+' '+q.p).toLowerCase().indexOf(dq)>-1});
+    var rows=R.filter(function(q){return !dq||(q.c+' '+q.p).toLowerCase().indexOf(dq)>-1||window.FTWClientCode?.matches(q.archive,dq)});
     rows.sort(function(a,b){var r;
       if(sortK==='flag'){r=(a.iss.length?1:0)-(b.iss.length?1:0)||(a.late||0)-(b.late||0)||(a.cny||0)-(b.cny||0)}
       else if(sortK==='cny'){r=(a.cny||-1)-(b.cny||-1)}
@@ -315,7 +305,7 @@ function isbCountryLabel(country) {
   });
 
 
- window.renderInqStatsBoard=()=>{refreshRecords();fillOptions();render();};
+ window.renderInqStatsBoard=window.CRMPrototype.viewRefresh('inqstats',()=>{refreshRecords();fillOptions();render();});
  ['ftw:dataReady','ftw:inquiriesChanged','ftw:ratesReady'].forEach(name=>window.addEventListener(name,window.renderInqStatsBoard));
  window.onViewActivated=((original)=>view=>{original?.(view);if(view==='inqstats')window.renderInqStatsBoard();})(window.onViewActivated);
  window.renderInqStatsBoard();

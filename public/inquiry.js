@@ -115,7 +115,8 @@ async function loadInquiries() {
   if(actor!==currentUser?.id)return;
   inquiries = a || []; exceptions = b || [];window.__crmInquiryDataOwner=actor;
   await loadInqSources(); // 每次打开询盘页都刷新来源列表
-  renderInqBoard(); renderInqList(); renderInqStats();
+  // Both the board and list share a single renderer subscribed to inquiriesChanged.
+  renderInqStats();
   // 通知业绩等依赖询盘状态的模块实时刷新（漏斗/金额）
   window.dispatchEvent(new Event('ftw:inquiriesChanged'));
   if(typeof setInqWorkspaceLoadState==='function')setInqWorkspaceLoadState('ready');
@@ -164,7 +165,9 @@ function cardHtml(q) { return window.crmInquiryCard?.(q)||''; }
 
 function inqSearch(list) {
   if (!inqSearchQ) return list;
+  const clientFor = window.FTWClientCode?.index(typeof clients === 'undefined' ? [] : clients);
   return list.filter((q) =>
+    window.FTWClientCode?.matches(clientFor(q), inqSearchQ) ||
     [q.clientName, q.country, q.product, q.contactName, q.source].some((v) => (v || '').toLowerCase().includes(inqSearchQ)));
 }
 
@@ -192,9 +195,10 @@ function renderInqList() {
 // 询盘不单独存号码：同一客户可能有多条询盘，号码只应有客户档案一个来源
 function inqWaRecord(q) {
   if (!q) return null;
-  const name = String(displayClientName(q) || '').trim();
-  const cli = (typeof clients !== 'undefined' && Array.isArray(clients))
-    ? clients.find((c) => String(c.company || '').trim() === name && name) : null;
+  const list = typeof clients !== 'undefined' && Array.isArray(clients) ? clients : [];
+  const name = String(q.clientName || '').trim();
+  const cli = window.FTWClientCode ? window.FTWClientCode.find(list,q)
+    : list.find(c => q.clientId ? c.id === q.clientId : name && String(c.company || '').trim() === name);
   if (cli && window.waHasNumber && window.waHasNumber(cli)) return { rec: cli, client: cli };
   // 客户档案没号码 → 拿询盘里的电话兜底（可能只是座机，弹窗里能改）
   return { rec: { waDial: '', waPhone: '', contactPhone: q.contactPhone || '', country: q.country || '' }, client: cli || null };
@@ -290,8 +294,33 @@ function openInqModal(arg) {
   const ownerDef = q.owner || (typeof currentUser !== 'undefined' && currentUser ? currentUser.id : '');
   const ownerSel = ['<option value="">— 默认本人 —</option>',
     ...users.map((u) => `<option value="${u.id}" ${u.id === ownerDef ? 'selected' : ''}>${esc(u.name || u.username)}</option>`)].join('');
-  const clientDatalist = (typeof clients !== 'undefined' ? clients : [])
-    .map((c) => `<option value="${esc(c.company)}"></option>`).join('');
+  const clientList = typeof clients !== 'undefined' ? clients : [];
+  const codes = window.FTWClientCode;
+  let selectedClientId = q.clientId;
+  // Free text still allows new companies. A selected code identifies a specific archive, even for duplicate names.
+  function companyOptions(query = '') {
+    const term = query.trim().toLowerCase();
+    return clientList.map(c => {
+      const code = codes?.label(c);
+      if (!code) return `<option value="${esc(c.company)}"></option>`;
+      const alternate = term && !code.toLowerCase().includes(term) && codes.matches(c, term);
+      const label = (c.company || '') + (alternate ? ' · ' + term : '');
+      return `<option value="${esc(code)}" label="${esc(label)}"></option>`;
+    }).join('');
+  }
+  function customerMatch(input) {
+    const name = String(input || '').trim();
+    if (!name) return {};
+    const byCode = codes && clientList.find(c => codes.exact(c, name));
+    if (byCode) return { client:byCode, byCode:true };
+    const matches = clientList.filter(c => (c.company || '').trim().toLowerCase() === name.toLowerCase());
+    const selected = matches.find(c => c.id === selectedClientId);
+    if (selected) return {client:selected};
+    if (matches.length > 1 && codes && matches.some(c => codes.label(c))) return {error:'存在同名客户，请选择对应的档案编号'};
+    if (matches.length) return {client:matches[0]};
+    if (codes && /^KH\d+[A-Z]{0,2}$/.test(codes.key(name))) return {error:'请核对客户档案编号，或从候选列表中选择客户'};
+    return {client:window.matchKnownClient?.(name)};
+  }
 
   // 新增模式：粘贴区在最上面（默认唯一的「必看」区域）
   const pasteHtml = isEdit ? '' : `
@@ -311,8 +340,8 @@ function openInqModal(arg) {
       <div class="inq-core-head">${isEdit ? '关键信息' : '核对这 3 项就能保存，其余已自动填好'}</div>
       <div class="form-grid">
         <div class="field full"><label>客户公司 <b class="inq-req">*</b></label>
-          <input name="clientName" list="inqClientList" autocomplete="off" value="${esc(q.clientName || '')}" placeholder="输入公司名，或从已有客户里选" />
-          <datalist id="inqClientList">${clientDatalist}</datalist>
+          <input name="clientName" data-ftw-list="inqClientList" autocomplete="off" value="${esc(q.clientName || '')}" placeholder="输入公司名或档案编号，或从已有客户里选" />
+          <datalist id="inqClientList">${companyOptions()}</datalist>
         </div>
         <div id="inqClientPreview" class="field full client-preview hidden"></div>
         <div class="field"><label>产品 <b class="inq-req">*</b></label><input name="product" value="${esc(q.product || '')}" placeholder="如 链板输送机" /></div>
@@ -362,9 +391,15 @@ function openInqModal(arg) {
     const nm = String(name || '').trim();
     const prev = document.getElementById('inqClientPreview');
     if (!nm) { if (prev) { prev.classList.add('hidden'); prev.innerHTML = ''; } return null; }
-    const lower = nm.toLowerCase();
-    const linked = (typeof clients !== 'undefined' ? clients : []).find((c) => (c.company || '').trim().toLowerCase() === lower)
-      || (window.matchKnownClient ? window.matchKnownClient(nm) : null);
+    const {client:linked, byCode, error} = customerMatch(nm);
+    if (error) {
+      if (prev) { prev.textContent = error; prev.classList.remove('hidden'); }
+      return null;
+    }
+    if (byCode) {
+      selectedClientId = linked.id;
+      nameInput.value = linked.company;
+    }
     if (!linked) {
       if (prev) {
         prev.innerHTML = `<div class="cp-card">🆕 新客户「${esc(nm)}」· 保存时自动建档，无需另填客户表</div>`;
@@ -390,9 +425,10 @@ function openInqModal(arg) {
       if (linked.contactPhone) lines.push(`☎ ${esc(linked.contactPhone)}`);
       if (linked.contactEmail) lines.push(`✉ ${esc(linked.contactEmail)}`);
       if (linked.stage) lines.push(`<span class="cp-stage st-${esc(linked.stage)}">${esc(linked.stage)}</span>`);
-      prev.innerHTML = `<div class="cp-card">✅ 已关联老客户 · ${esc(linked.company || '')} · ${esc(linked.country || '未填')}<div class="cp-meta">${lines.join(' · ')}</div></div>`;
+      prev.innerHTML = `<div class="cp-card">✅ 已关联老客户 · ${esc(linked.company || '')}${codes?.label(linked)?' · '+esc(codes.label(linked)):''} · ${esc(linked.country || '未填')}<div class="cp-meta">${lines.join(' · ')}</div></div>`;
       prev.classList.remove('hidden');
     }
+    window.ftwComboSync?.(inqForm);
     return linked;
   }
 
@@ -401,6 +437,7 @@ function openInqModal(arg) {
     let t = null;
     nameInput.addEventListener('input', () => {
       clearTimeout(t);
+      if (codes) document.getElementById('inqClientList').innerHTML = companyOptions(nameInput.value);
       t = setTimeout(() => inqMatchClient(nameInput.value, true), 350);
     });
     nameInput.addEventListener('change', () => inqMatchClient(nameInput.value, true));
@@ -457,6 +494,7 @@ function openInqModal(arg) {
       }
       // 命中老客户则补全档案信息并提示
       const linked = inqMatchClient(d.clientName, true);
+      window.ftwComboSync?.(inqForm);
       // 展开核对区，收起明细
       const core = document.getElementById('inqCore');
       if (core) core.classList.remove('hidden');
@@ -531,6 +569,9 @@ function openInqModal(arg) {
       if (core) { core.classList.remove('hidden'); (nameInput || {}).focus && nameInput.focus(); }
       return;
     }
+    const match = customerMatch(fd.clientName);
+    if (match.error) { toast(match.error); nameInput.focus(); return; }
+    if (match.byCode) fd.clientName = match.client.company;
     if(isEdit&&fd.status!==initialFields.status){
       const reason=(window.prompt('请填写阶段变更原因：')||'').trim();
       if(!reason)return toast('已取消：未填写变更原因');
@@ -569,9 +610,7 @@ function openInqModal(arg) {
     fd.attachments = allAttachments;
 
     // 关联客户：命中已有客户则挂 clientId；未命中则顺手建档，省掉再填一张客户表
-    const lower = (fd.clientName || '').trim().toLowerCase();
-    let linkedClient = (typeof clients !== 'undefined' ? clients : []).find((c) => (c.company || '').trim().toLowerCase() === lower)
-      || (window.matchKnownClient ? window.matchKnownClient(fd.clientName) : null);
+    let linkedClient = match.client;
     if (!linkedClient && !isEdit) {
       try {
         const cr = await api('/api/clients', { method: 'POST', body: JSON.stringify({
@@ -587,7 +626,7 @@ function openInqModal(arg) {
         }
       } catch { /* 建档失败不阻塞询盘保存 */ }
     }
-    fd.clientId = linkedClient ? linkedClient.id : (q.clientId || null);
+    fd.clientId = linkedClient ? linkedClient.id : (fd.clientName === q.clientName ? q.clientId || null : null);
 
     let payload=fd;
     if(isEdit){
@@ -606,9 +645,8 @@ function openInqModal(arg) {
     // 同步客户资料的跟进人：如果询盘有关联客户且跟进人变了，自动更新客户档案
     if (fd.clientName && fd.owner && (!isEdit || 'owner' in payload)) {
       try {
-        const matchedClients = (typeof clients !== 'undefined') ? clients.filter((c) => (c.company || '').trim() === fd.clientName.trim()) : [];
-        for (const c of matchedClients) {
-          await api('/api/clients/' + c.id, { method: 'PUT', body: JSON.stringify({ owner: fd.owner, ownerName: fd.ownerName }) });
+        if (linkedClient && linkedClient.company?.trim() === fd.clientName.trim()) {
+          await api('/api/clients/' + linkedClient.id, { method: 'PUT', body: JSON.stringify({ owner: fd.owner, ownerName: fd.ownerName }) });
         }
       } catch { /* 非关键操作 */ }
     }
@@ -649,16 +687,7 @@ function renderInqStats() {
 
 function barH(items, key) {
   if (!items.length) return '<div class="empty">暂无数据</div>';
-  const max = Math.max(...items.map((x) => x[key]));
-  return items.map((it) => {
-    const pct = max ? Math.round((it[key] / max) * 100) : 0;
-    const color = it.color || 'var(--brand)';
-    return `<div class="bar-row">
-      <span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span>
-      <span class="bar"><i style="width:${pct}%;background:${color}"></i></span>
-      <span class="v">${it[key]}</span>
-    </div>`;
-  }).join('');
+  return CrmViz.rank(items.map(it => ({name: it.label, n: it[key], color: it.color})), {hideShare:true});
 }
 
 // -------- 异常登记 --------
@@ -698,7 +727,7 @@ $('#excAdd').addEventListener('click', () => openExcModal());
 
 function openExcModal(id) {
   const e = id ? exceptions.find((x) => x.id === id) : { status: '待处理', createdAt: Date.now() };
-  const inqOpts = ['<option value="">—</option>', ...inquiries.map((q) => `<option value="${q.id}" ${q.id === e.inquiryId ? 'selected' : ''}>${esc(displayClientName(q))} · ${esc(q.country || '')}</option>`)].join('');
+  const inqOpts = ['<option value="">—</option>', ...inquiries.map((q) => `<option value="${q.id}" data-client-id="${esc(q.clientId || '')}" ${q.id === e.inquiryId ? 'selected' : ''}>${esc(displayClientName(q))} · ${esc(q.country || '')}</option>`)].join('');
   const typeOpts = EXC_TYPES.map((t) => `<option ${t === e.type ? 'selected' : ''}>${t}</option>`).join('');
   const stOpts = EXC_STATUSES.map((s) => `<option ${s === (e.status || '待处理') ? 'selected' : ''}>${s}</option>`).join('');
   const users = window.assignableUsers();
@@ -732,10 +761,8 @@ function openExcModal(id) {
 
 // 当 orders/clients 就绪后刷新看板（订阅 app.js 发出的 ftw:dataReady）
 window.addEventListener('ftw:dataReady', () => {
-  renderInqBoard();
-  renderInqList();
   renderInqStats();
-  if (window.renderFunnel) window.renderFunnel();
+  if (document.getElementById('view-performance')?.classList.contains('active') && window.renderFunnel) window.renderFunnel();
 });
 
 // 暴露给 ai.js 调用

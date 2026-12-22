@@ -4,12 +4,56 @@
 const SHIP_STATUS = ['待发货', '已发货', '在途', '已到港', '已签收'];
 const FIN_TYPES = ['应收', '已收', '应付供应商', '其他'];
 
+function opsClientPicker(record) {
+  const list = typeof clients !== 'undefined' ? clients : [];
+  const name = record.clientName || '';
+  const selected = window.FTWClientCode ? window.FTWClientCode.find(list, record) : list.find(c => c.company === name);
+  const legacy = name && !selected ? `<option value="${esc(name)}" selected>${esc(name)}</option>` : '';
+  const options = list.map(c => `<option value="${esc(c.company)}" data-client-id="${esc(c.id)}" ${selected === c ? 'selected' : ''}>${esc(c.company)}</option>`);
+  return `<div class="field"><label>客户</label><select name="clientName"><option value=""></option>${legacy}${options.join('')}</select></div>`;
+}
+
+function opsClientPayload(form, previous) {
+  const fd = Object.fromEntries(new FormData(form).entries());
+  const option = form.elements.clientName.selectedOptions[0];
+  if (option?.dataset.clientId) fd.clientId = option.dataset.clientId;
+  else if (previous.clientId && fd.clientName !== previous.clientName) fd.clientId = null;
+  return fd;
+}
+
+function opsClientCell(record, clientFor) {
+  const code = window.FTWClientCode?.label(clientFor?.(record));
+  return esc(record.clientName || '-') + (code ? `<div class="muted">${esc(code)}</div>` : '');
+}
+
+function opsFilter(selector, clientFor) {
+  const q = (document.querySelector(selector)?.value || '').trim().toLowerCase();
+  return row => !q || window.FTWClientCode?.matches(clientFor?.(row),q) ||
+    [row.clientName,row.orderNo,row.shipmentNo,row.trackingNo].some(v=>String(v||'').toLowerCase().includes(q));
+}
+document.querySelector('#shipClientSearch')?.addEventListener('input',renderShipments);
+document.querySelector('#finClientSearch')?.addEventListener('input',renderFinance);
+
 // ---------- 出货 / 物流 ----------
-let shipments = [];
+let shipments = [], shipmentSequence=0;
 async function loadShipments() {
-  try { const r = await api('/api/shipments'); shipments = r.ok ? await r.json() : []; } catch { shipments = []; }
+  const actor=currentUser?.id;
+  const serial=++shipmentSequence;
+  try {
+    const r=await api('/api/shipments');
+    const rows=r.ok?await r.json():[];
+    if(actor!==currentUser?.id||serial!==shipmentSequence)return;
+    shipments=rows;
+    window.freightUI?.index(rows,r.ok&&r.headers.get('X-FTW-Freight')==='1');
+  } catch {
+    if(actor!==currentUser?.id||serial!==shipmentSequence)return;
+    shipments=[]; window.freightUI?.index([],false);
+  }
   if (document.querySelector('#view-order-detail.active') && typeof renderSalesOrder==='function') renderSalesOrder();
+
   renderShipments();
+  if(document.querySelector('#view-orders.active')) renderOrders();
+  if(document.querySelector('#view-finance.active')) renderFinance();
 }
 // 未出货订单（状态不是 已发货/已完成/已取消）
 function orderHasShipment(orderNo) {
@@ -23,11 +67,14 @@ function renderShipments() {
   const body = document.querySelector('#shipBody');
   if (!body) return;
   if (!shipments.length) { body.innerHTML = '<tr><td colspan="10" class="empty">暂无出货单，点击右上角新增</td></tr>'; return; }
-  body.innerHTML = shipments.slice().sort(newestRecords).map((s) => {
+  const clientFor = window.FTWClientCode?.index(typeof clients === 'undefined' ? [] : clients);
+  const rows = shipments.filter(opsFilter('#shipClientSearch',clientFor));
+  if (!rows.length) { body.innerHTML='<tr><td colspan="10" class="empty">没有找到匹配的出货单</td></tr>'; return; }
+  body.innerHTML = rows.sort(newestRecords).map((s) => {
     const linkedOrder = (typeof orders !== 'undefined') ? orders.find((o) => o.orderNo && o.orderNo === s.orderNo) : null;
     return `<tr>
     <td>${esc(s.shipmentNo || '-')}</td>
-    <td>${esc(s.clientName || '-')}</td>
+    <td>${opsClientCell(s, clientFor)}</td>
     <td>${s.orderNo ? `<a class="link-name" data-detail-o="${esc(s.orderNo)}">${esc(s.orderNo)}</a>` : '-'}</td>
     <td><span class="stage st-${linkedOrder?.status || ''}">${esc(linkedOrder?.status || '-')}</span></td>
     <td><span class="stage st-${s.status || '待发货'}">${esc(s.status || '待发货')}</span></td>
@@ -36,7 +83,7 @@ function renderShipments() {
     <td>${esc(s.eta || '-')}</td>
     <td>${esc(s.destination || '-')}</td>
     <td>
-      <button class="link-btn" data-sh="${s.id}">编辑</button>
+      ${window.freightUI?.button(s,linkedOrder)||''} <button class="link-btn" data-sh="${s.id}">编辑</button>
       <button class="link-btn" data-shdoc="${s.id}">单证</button>
       <button class="link-btn danger" data-shdel="${s.id}">删除</button>
     </td>
@@ -45,7 +92,7 @@ function renderShipments() {
   body.querySelectorAll('[data-sh]').forEach((b) => b.onclick = () => openShipmentModal(b.dataset.sh));
   body.querySelectorAll('[data-shdoc]').forEach((b) => b.onclick = () => openShipDoc(b.dataset.shdoc));
   body.querySelectorAll('[data-shdel]').forEach((b) => b.onclick = async () => {
-    if (confirm('确认删除该出货单？')) { await api('/api/shipments/' + b.dataset.shdel, { method: 'DELETE' }); toast('已删除'); loadShipments(); }
+    if (confirm('确认删除该出货单？')) { const r=await api('/api/shipments/' + b.dataset.shdel, { method: 'DELETE' }); if(!r.ok)return toast((await r.json()).error); toast('已删除'); loadShipments(); }
   });
   body.querySelectorAll('[data-detail-o]').forEach((b) => b.addEventListener('click', () => {
     const o = orders.find((x) => x.orderNo === b.dataset.detailO);
@@ -54,19 +101,18 @@ function renderShipments() {
 }
 function openShipmentModal(id, prefill = {}) {
   const s = id ? shipments.find((x) => x.id === id) : prefill;
-  const clientOpts = ['', ...(typeof clients !== 'undefined' ? clients : []).map((c) => c.company)];
-  const unshipped = unshippedOrders();
+  const unshipped = [...unshippedOrders(), ...orders.filter(o=>o.orderNo && o.status==='已发货')];
   // 关联订单：未出货订单列表 + 当前已关联的订单（保证编辑时可见）
   const orderOpts = ['<option value="">— 未选择订单 —</option>',
-    ...unshipped.map((o) => `<option value="${esc(o.orderNo)}" ${o.orderNo === s.orderNo ? 'selected' : ''}>${esc(o.orderNo)} · ${esc(o.clientName || '')} · ${esc(o.status)}</option>`)];
+    ...unshipped.map((o) => `<option value="${esc(o.orderNo)}" data-client-id="${esc(o.clientId || '')}" ${o.orderNo === s.orderNo ? 'selected' : ''}>${esc(o.orderNo)} · ${esc(o.clientName || '')} · ${esc(o.status)}</option>`)];
   // 如果当前出货单关联的订单不在未出货列表（历史已发货），单独追加
   if (s.orderNo && !unshipped.some((o) => o.orderNo === s.orderNo)) {
     orderOpts.push(`<option value="${esc(s.orderNo)}" selected>${esc(s.orderNo)} · (已关联)</option>`);
   }
   openModal(id ? '编辑出货单' : '新增出货单', `
     ${field('出货单号 *', 'shipmentNo', s.shipmentNo, 'text', 'required')}
-    ${selectField('客户', 'clientName', s.clientName || '', clientOpts)}
-    <div class="field full"><label>关联订单（一键选择未出货订单）</label>
+    ${opsClientPicker(s)}
+    <div class="field full"><label>关联订单（含已发货订单，可分批出货）</label>
       <select name="orderNo" id="shipOrderNo">${orderOpts.join('')}</select>
     </div>
     ${selectField('状态', 'status', s.status || '待发货', SHIP_STATUS)}
@@ -81,23 +127,30 @@ function openShipmentModal(id, prefill = {}) {
     ${field('件数', 'packages', s.packages, 'number')}
     ${field('重量(kg)', 'weight', s.weight, 'number', 'step="0.1"')}
     ${field('体积(CBM)', 'volume', s.volume, 'number', 'step="0.01"')}
-    ${field('运费', 'freightCost', s.freightCost, 'number', 'step="0.01"')}
+    ${field('预估运费（不计入应付）', 'freightCost', s.freightCost, 'number', 'step="0.01"')}
     ${selectField('币种', 'currency', s.currency || 'USD', CURRENCIES)}
     <div class="field full"><label>单证备注（提单号/发票号等）</label><textarea name="docsNote" rows="2">${esc(s.docsNote)}</textarea></div>
     <div class="field full"><label>备注</label><textarea name="remark">${esc(s.remark)}</textarea></div>
   `, { wide: true });
   // 选择订单时自动填入客户名
   const orderSelect = document.querySelector('#shipOrderNo');
-  const clientSelect = document.querySelector('[name="clientName"]');
+  const clientSelect = document.querySelector('#modalForm [name="clientName"]');
+  if(s.freight)for(const k of ['orderNo','clientName','currency','freightCost'])document.querySelector('#modalForm').elements[k].disabled=true;
   if (orderSelect && clientSelect) {
     orderSelect.addEventListener('change', () => {
       const o = (typeof orders !== 'undefined') ? orders.find((x) => x.orderNo === orderSelect.value) : null;
-      if (o && o.clientName) clientSelect.value = o.clientName;
+      if (o && o.clientName) {
+        const option = o.clientId && Array.from(clientSelect.options).find(x => x.dataset.clientId === o.clientId);
+        if (option) clientSelect.selectedIndex = option.index;
+        else clientSelect.value = o.clientName;
+        clientSelect.dispatchEvent(new Event('change', {bubbles:true}));
+      }
     });
   }
   document.querySelector('#modalForm').onsubmit = async (e) => {
     e.preventDefault();
-    const fd = Object.fromEntries(new FormData(e.target).entries());
+    const fd = opsClientPayload(e.target, s);
+    if(s.freight)for(const k of ['orderNo','clientId','clientName','currency','freightCost'])delete fd[k];
     const url = id ? '/api/shipments/' + id : '/api/shipments';
     const m = id ? 'PUT' : 'POST';
     const r = await api(url, { method: m, body: JSON.stringify(fd) });
@@ -126,10 +179,10 @@ function quickShip(order) {
   // 等出货页面切换到可见后打开弹窗（延迟一帧确保 DOM 切换完成）
   setTimeout(() => {
     openShipmentModal(null, {
-      clientName: order.clientName || '',
+      clientName: order.clientName || '', clientId: order.clientId || null,
       orderNo: order.orderNo || '',
       currency: order.currency || 'USD',
-      freightCost: order.amount || '',
+      freightCost: "" || '',
       status: '待发货',
     });
   }, 80);
@@ -144,7 +197,7 @@ function openShipDoc(id) {
     ['状态', s.status], ['承运/船司', s.carrier], ['运单号', s.trackingNo], ['柜号', s.containerNo],
     ['起运地', s.origin], ['目的港', s.destination], ['ETD', s.etd], ['ETA', s.eta],
     ['件数', s.packages], ['重量(kg)', s.weight], ['体积(CBM)', s.volume],
-    ['运费', (Number(s.freightCost) || 0).toLocaleString() + ' ' + (s.currency || 'USD')],
+    ['预估运费', (Number(s.freightCost) || 0).toLocaleString() + ' ' + (s.currency || 'USD')],
     ['单证备注', s.docsNote], ['备注', s.remark],
   ];
   openModal('单证草稿 · ' + (s.shipmentNo || '未编号'), `
@@ -398,11 +451,16 @@ function finCny(amount, cur) {
   return v != null ? v : null;
 }
 function renderFinance() {
+  if (!document.getElementById('view-finance')?.classList.contains('active')) return;
   const body = document.querySelector('#finBody');
   if (!body) return;
+  const clientFor = window.FTWClientCode?.index(typeof clients === 'undefined' ? [] : clients);
+  const match = opsFilter('#finClientSearch',clientFor);
+  const rows = finances.filter(match);
+  const account = r => [r.clientName,window.FTWClientCode?.label(clientFor?.(r))].filter(Boolean).join(' · ') || '未指定';
   // 汇总（折算 CNY）
   let recv = 0, collected = 0, pay = 0, paid = 0;
-  for (const f of finances) {
+  for (const f of rows) {
     const c = finCny(f.amount, f.currency);
     if (c == null) continue;
     if (f.type === '应收' && f.status !== '已收') recv += c;
@@ -411,7 +469,7 @@ function renderFinance() {
     if (f.type === '应付供应商' && f.status === '已付') paid += c;
   }
   // Do not turn an order stage or an agreed deposit into an actual receipt.
-  const orderPayments = orders.filter(o => !FTWOrderWorkflow.isCancelled(o)).map(o => ({...o,payment:FTWOrderWorkflow.payment(o)}));
+  const orderPayments = orders.filter(o => match(o) && !FTWOrderWorkflow.isCancelled(o)).map(o => ({...o,payment:FTWOrderWorkflow.payment(o)}));
   const knownPayments = orderPayments.filter(o => o.payment.known);
   const unknownPayments = orderPayments.length - knownPayments.length;
   const orderRecv = knownPayments.reduce((s,o) => s + (orderCny(o,o.payment.outstanding)||0),0);
@@ -419,20 +477,23 @@ function renderFinance() {
   const pendingRate = knownPayments.filter(o => orderCny(o) == null).length;
   recv += orderRecv;
   collected += orderCollected;
+  const freightTotals=window.freightUI?.totals(shipments.filter(match),finCny)||{unpaid:0,paid:0,note:""};
+  pay+=freightTotals.unpaid; paid+=freightTotals.paid;
   const sumEl = document.querySelector('#finSummary');
   if (sumEl) sumEl.innerHTML = `
     <div class="stat-card"><div class="stat-num">${fmtMoney(recv)}</div><div class="stat-label">应收未收</div></div>
     <div class="stat-card"><div class="stat-num">${fmtMoney(collected)}</div><div class="stat-label">已收</div></div>
     <div class="stat-card"><div class="stat-num">${fmtMoney(pay)}</div><div class="stat-label">应付未付</div></div>
     <div class="stat-card"><div class="stat-num">${fmtMoney(paid)}</div><div class="stat-label">已付</div></div>
+    ${freightTotals.note}
     ${(orderRecv || orderCollected) ? `<div class="fin-auto-note">已自动汇总订单：应收未收 ${fmtMoney(orderRecv)} ／ 已收 ${fmtMoney(orderCollected)}（按付款比例，手工记录请勿重复登记同笔款项）</div>` : ''}${unknownPayments ? `<div class="fin-auto-note">${unknownPayments} 笔订单收款资料未登记或金额无效，收款与余额待核对。</div>` : ''}${pendingRate ? `<div class="fin-auto-note">${pendingRate} 笔订单待折算，暂未计入订单收款与余额。</div>` : ''}`;
   // 客户维度应收
-  const byClient = {};
-  for (const f of finances) {
+  const byClient = Object.create(null);
+  for (const f of rows) {
     if (f.type === '应收' && f.status !== '已收') {
       const c = finCny(f.amount, f.currency);
       if (c == null) continue;
-      byClient[f.clientName || '未指定'] = (byClient[f.clientName || '未指定'] || 0) + c;
+      byClient[account(f)] = (byClient[account(f)] || 0) + c;
     }
   }
   // 订单应收并入客户维度
@@ -440,18 +501,18 @@ function renderFinance() {
     if (o.payment.outstanding > 0) {
       const c = orderCny(o,o.payment.outstanding);
       if (c == null) continue;
-      byClient[o.clientName || '未指定'] = (byClient[o.clientName || '未指定'] || 0) + c;
+      byClient[account(o)] = (byClient[account(o)] || 0) + c;
     }
   }
   const bc = document.querySelector('#finByClient');
   if (bc) {
-    const keys = Object.keys(byClient);
-    bc.innerHTML = keys.length ? keys.map((k) => `<div class="bar-row"><span class="lbl">${esc(k)}</span><span class="bar"><i style="width:100%;background:var(--c-blue)"></i></span><span class="v">${fmtMoney(byClient[k])}</span></div>`).join('') : '<div class="empty">暂无应收未收</div>';
+    bc.innerHTML = CrmViz.finance(byClient);
   }
   if (!finances.length) { body.innerHTML = '<tr><td colspan="8" class="empty">暂无财务记录，点击右上角新增</td></tr>'; return; }
-  body.innerHTML = finances.slice().sort(newestRecords).map((f) => `<tr>
+  if (!rows.length) { body.innerHTML='<tr><td colspan="8" class="empty">没有找到匹配的手工财务记录</td></tr>'; return; }
+  body.innerHTML = rows.sort(newestRecords).map((f) => `<tr>
     <td>${esc(f.type || '-')}</td>
-    <td>${esc(f.clientName || '-')}</td>
+    <td>${opsClientCell(f, clientFor)}</td>
     <td>${esc(f.orderNo || '-')}</td>
     <td>${(Number(f.amount) || 0).toLocaleString()} ${esc(f.currency || '')}</td>
     <td>${finCny(f.amount, f.currency) != null ? fmtMoney(finCny(f.amount, f.currency)) : '—'}</td>
@@ -469,10 +530,9 @@ function renderFinance() {
 }
 function openFinanceModal(id) {
   const f = id ? finances.find((x) => x.id === id) : {};
-  const clientOpts = ['', ...clients.map((c) => c.company)];
   openModal(id ? '编辑财务记录' : '新增财务记录', `
     ${selectField('类型', 'type', f.type || '应收', FIN_TYPES)}
-    ${selectField('客户', 'clientName', f.clientName || '', clientOpts)}
+    ${opsClientPicker(f)}
     ${field('关联订单号', 'orderNo', f.orderNo)}
     ${field('金额', 'amount', f.amount, 'number', 'step="0.01"')}
     ${selectField('币种', 'currency', f.currency || 'USD', CURRENCIES)}
@@ -483,7 +543,7 @@ function openFinanceModal(id) {
   `);
   document.querySelector('#modalForm').onsubmit = async (e) => {
     e.preventDefault();
-    const fd = Object.fromEntries(new FormData(e.target).entries());
+    const fd = opsClientPayload(e.target, f);
     const url = id ? '/api/finance/' + id : '/api/finance';
     const m = id ? 'PUT' : 'POST';
     await api(url, { method: m, body: JSON.stringify(fd) });

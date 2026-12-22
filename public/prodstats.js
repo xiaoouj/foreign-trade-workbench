@@ -201,7 +201,8 @@
       }
       rows.push({ order, date, category, source, raw, currency });
     }
-    rows.sort((a, b) => b.date.localeCompare(a.date) || String(a.order.orderNo || a.order.id).localeCompare(String(b.order.orderNo || b.order.id)));
+    rows.sort((a, b) => b.date.localeCompare(a.date)
+      || (typeof compareDocNo === 'function' ? compareDocNo(a.order.orderNo, b.order.orderNo, -1) : String(a.order.orderNo || a.order.id).localeCompare(String(b.order.orderNo || b.order.id))));
     const cats = [...counts.values()].filter(c => c.cat !== ORDER_PENDING || c.count);
     return { cats, rows, total, biggest, unconverted, monthOrders, orderCount: rows.length, pending: counts.get(ORDER_PENDING).count };
   }
@@ -406,43 +407,15 @@
   function stacked(cur, palette) {
     const months = [...cur.monthGroup.keys()].sort().slice(-12);
     if (!months.length) return '<p class="ps-empty">暂无月度数据</p>';
-    const sum = m => Object.values(cur.monthGroup.get(m)).reduce((a, b) => a + b, 0), max = Math.max(1, ...months.map(sum)) * 1.12;
-    const grid = [1, .75, .5, .25, 0].map(f => `<span style="bottom:${f * 100}%"><em>${f ? '¥' + wan(max * f) : '0'}</em></span>`).join('');
-    const avg = months.reduce((a, m) => a + sum(m), 0) / months.length, peak = Math.max(...months.map(sum));
-    const avgLine = months.length > 1 ? `<span class="ps-avg" style="bottom:${avg / max * 100}%"><em>月均<br>¥${wan(avg)}</em></span>` : '';
-    const cols = months.map(m => {
-      const mg = cur.monthGroup.get(m), segs = palette.filter(([g]) => mg[g]).map(([g, c]) => `<i style="height:${mg[g] / max * 100}%;background:${c}" title="${m} ${esc(g)} ¥${wan(mg[g])}"></i>`).join('');
-      return `<div class="ps-col${sum(m) === peak ? ' peak' : sum(m) < avg ? ' low' : ''}"><div class="ps-stack" style="--h:${sum(m) / max * 100}%"><b class="ps-total">${wan(sum(m))}</b>${segs}</div><span>${Number(m.slice(5))}月</span></div>`;
-    }).join('');
-    const totals = Object.fromEntries(palette.map(([g]) => [g, months.reduce((a, m) => a + (cur.monthGroup.get(m)[g] || 0), 0)]));
-    const legend = palette.filter(([g]) => totals[g]).map(([g, c]) => `<span><i style="background:${c}"></i>${esc(g)}<b>¥${wan(totals[g])}</b></span>`).join('');
-    return `<div class="ps-chart"><div class="ps-grid-y">${grid}${avgLine}</div><div class="ps-cols">${cols}</div></div><div class="ps-legend">${legend}</div>`;
-  }
-  function trendFrame(months, vals, inner, kind) {
-    const max = Math.max(1, ...vals), step = Math.max(1, Math.ceil(max / 4)), top = step * Math.ceil(max / step);
-    const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
-    return `<div class="ps-trend ps-trend-${kind}" style="--n:${months.length}">
-      <div class="ps-trend-y">${ticks.map(t => `<span style="bottom:${t / top * 100}%">${t}</span>`).join('')}</div>
-      <div class="ps-trend-plot">${ticks.map(t => `<i class="ps-trend-gl" style="bottom:${t / top * 100}%"></i>`).join('')}${vals.length > 1 ? `<span class="ps-avg" style="bottom:${vals.reduce((a, b) => a + b, 0) / vals.length / top * 100}%"><em>月均 ${(vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1)}</em></span>` : ''}${inner(top)}</div>
-      <div class="ps-trend-x">${months.map((m, i) => `<span title="${m}">${Number(m.slice(5))}月${!i || m.slice(5) === '01' ? `<small>${m.slice(0, 4)}</small>` : ''}</span>`).join('')}</div></div>`;
-  }
-  function area(cur) {
-    const months = [...cur.monthOrders.keys()].sort().slice(-12);
-    if (!months.length) return '<p class="ps-empty">暂无月度订单</p>';
-    const vals = months.map(m => cur.monthOrders.get(m)), n = vals.length, peak = Math.max(...vals);
-    return trendFrame(months, vals, top => {
-      const pts = vals.map((v, i) => [(i + .5) / n * 100, 100 - v / top * 100]);
-      const line = pts.map(([x, y], i) => i ? `C${((pts[i - 1][0] + x) / 2).toFixed(2)} ${pts[i - 1][1].toFixed(2)} ${((pts[i - 1][0] + x) / 2).toFixed(2)} ${y.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)}` : `M${x.toFixed(2)} ${y.toFixed(2)}`).join(' ');
-      const fill = `${line} L${pts[n - 1][0].toFixed(2)} 100 L${pts[0][0].toFixed(2)} 100 Z`;
-      return `<svg class="ps-trend-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="psTrendFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3B6BEA" stop-opacity=".2"/><stop offset="1" stop-color="#3B6BEA" stop-opacity="0"/></linearGradient></defs><path d="${fill}" fill="url(#psTrendFill)" stroke="none"/><path d="${line}" class="ps-trend-line" fill="none" stroke="#3B6BEA" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` +
-        vals.map((v, i) => `<span class="ps-dot${v === peak ? ' peak' : ''}" style="left:${pts[i][0]}%;bottom:${v / top * 100}%" title="${months[i]} ${v} 单"><b>${v}</b></span>`).join('');
-    }, 'line').replace('<div class="ps-trend ', `<div role="img" aria-label="月度成交订单数折线图" class="ps-trend `);
-  }
-  function orderColumns(cur) {
-    const months = [...cur.monthOrders].sort(([a], [b]) => a.localeCompare(b)).slice(-12);
-    if (!months.length) return '<p class="ps-empty">暂无月度订单</p>';
-    const vals = months.map(([, c]) => c), peak = Math.max(...vals);
-    return trendFrame(months.map(([m]) => m), vals, top => `<div class="ps-trend-cols">${months.map(([m, c]) => `<div><i class="${c === peak ? 'peak' : ''}" style="height:${c / top * 100}%" title="${m} ${c} 单"><b>${c}</b></i></div>`).join('')}</div>`, 'bars');
+    const totals=new Map();
+    const rows=months.map(k=>{
+      const map=cur.monthGroup.get(k);
+      const segs=palette.map(([name],i)=>({name,color:CrmViz.tone(i),value:Number(map[name])||0})).filter(s=>s.value>0);
+      for(const s of segs)totals.set(s.name,(totals.get(s.name)||0)+s.value);
+      return {k,segs,value:segs.reduce((n,s)=>n+s.value,0)};
+    });
+    const key=palette.map(([g],i)=>totals.has(g)?CrmViz.stat(g,'¥'+wan(totals.get(g)),CrmViz.tone(i)):'').join('');
+    return CrmViz.timeline(rows,{type:'stack',title:'月度产品成交额',series:'成交额',money:true,showAvg:true})+'<div class="vz-keyline">'+key+'</div>';
   }
   function shareData(cats, previous, total, previousTotal, palette, field) {
     if (!total) return [];
@@ -491,26 +464,6 @@
       <g class="ps-radar-ticks">${[0.5, 1].map(p => `<text x="${cx + 6}" y="${cy - p * R + 13}">${Number((p * ceiling).toFixed(1))}%</text>`).join('')}</g>
     </svg><div class="ps-radar-key"><span><i></i>本期</span>${comparison ? '<span><i></i>对照期</span>' : ''}</div>`;
   }
-  function donut(data, fmt, centerLabel, clickAttr, isProduct) {
-    const rows = data.filter(r => r.now > 0).sort((a, b) => b.now - a.now);
-    if (!rows.length) return '';
-    const big = rows.filter(r => r.now >= 3), small = rows.filter(r => r.now < 3);
-    const segs = !isProduct && small.length > 1 ? [...big, { name: '其他', color: '#c4ccda', now: small.reduce((a, r) => a + r.now, 0), value: small.reduce((a, r) => a + r.value, 0), before: small.every(r => r.before == null) ? null : small.reduce((a, r) => a + (r.before || 0), 0), merged: small.map(r => r.name) }] : rows;
-    const R = 46, C = 2 * Math.PI * R, gap = segs.length > 1 ? 1.4 : 0;
-    let offset = 0;
-    const arcs = segs.map((r, i) => {
-      const action = isProduct ? ` ${clickAttr}="${esc(r.name)}"` : '';
-      const len = r.now / 100 * C, arc = `<circle${action} class="${i ? '' : 'lead'}" cx="60" cy="60" r="${R}" stroke="${r.color}" stroke-dasharray="${Math.max(.1, len - (isProduct ? Math.min(gap, len / 3) : gap)).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"><title>${esc(r.name)} ${r.now.toFixed(1)}%</title></circle>`;
-      offset += len; return arc;
-    }).join('');
-    const total = rows.reduce((a, r) => a + r.value, 0);
-    const legend = segs.map((r, i) => {
-      const d = r.before == null ? '' : r.now - r.before;
-      const attr = r.merged ? ` title="${esc(r.merged.join('、'))}"` : shareAction(clickAttr, r.name);
-      return `<li${attr} class="${i ? '' : 'lead'}"><span class="nm"><i style="background:${r.color}"></i>${esc(r.name)}</span><b>${fmt(r.value)}</b><em>${r.now.toFixed(1)}%</em>${d === '' ? '<small></small>' : `<small class="${d > 0.05 ? 'up' : d < -0.05 ? 'down' : 'flat'}" title="较对照期 ${pp(d)}">${d > 0.05 ? '▲' : d < -0.05 ? '▼' : '–'}${Math.abs(d).toFixed(1)}</small>`}</li>`;
-    }).join('');
-    return `<div class="ps-donut-wrap"><div class="ps-donut"><svg viewBox="0 0 120 120" role="img" aria-label="占比环形图"><circle class="track" cx="60" cy="60" r="${R}"/><g transform="rotate(-90 60 60)">${arcs}</g></svg><div class="ps-donut-c"><b>${fmt(total)}</b><span>${centerLabel}</span></div></div><ul class="ps-donut-legend">${legend}</ul></div>`;
-  }
   function shareInsight(data, unit) {
     const rows = data.filter(r => r.now > 0).sort((a, b) => b.now - a.now);
     if (!rows.length) return '';
@@ -522,12 +475,14 @@
     return text;
   }
   function renderShares(mode, data, style, empty, fmt, centerLabel) {
+
+    data=data.map((r,i)=>({...r,color:CrmViz.tone(i)}));
     const isProduct = mode === 'products';
     const chart = $(isProduct ? '#psProductRadar' : '#psOrderRadar');
     const list = $(isProduct ? '#psGroups' : '#psOrderGroups');
     const clickAttr = isProduct ? (state.cat ? 'data-product-detail' : 'data-cat') : 'data-order-filter';
     if (style === 'donut') {
-      const html = data.length ? donut(data, fmt, centerLabel, clickAttr, isProduct) : '';
+      const html = data.length ? CrmViz.share(data,fmt,centerLabel,clickAttr) : '';
       chart.hidden = !html;
       chart.innerHTML = html;
       list.hidden = !!html;
@@ -541,7 +496,7 @@
     chart.hidden = style !== 'radar' || !canDrawRadar;
     chart.innerHTML = chart.hidden ? '' : radar(data, radarTitle);
     list.classList.toggle('ps-share-legend', !chart.hidden);
-    list.innerHTML = shareList(data, chart.hidden ? 'bars' : style, empty, isProduct ? clickAttr : '');
+    list.innerHTML = shareList(data, chart.hidden ? 'bars' : style, empty, clickAttr);
   }
   const setInsight = (id, html) => { const el = $(id); el.innerHTML = html || ''; el.hidden = !html; };
   function quality(items) {
@@ -577,7 +532,7 @@
       ? [...new Set([...current, ...previousBuckets].map(c => c.cat))].sort((a,b) => a.localeCompare(b,'zh-CN'))
         .map((name, i) => [name, colors[i % colors.length]])
       : catalog.palette || GROUPS;
-    const bucketColors = new Map(palette);
+    const bucketColors = new Map(palette.map(([k],i)=>[k,CrmViz.tone(i)]));
     const prevMap = new Map(previousBuckets.map(c => [c.cat, c.amount]));
     const real = current.filter(c => c.cat !== UNKNOWN && c.cat !== NO_DETAIL), max = real[0]?.amount || 0;
     $('#psProductScope').hidden = !category;
@@ -642,7 +597,7 @@
     $('#psCats').innerHTML = shown.map(c => {
       const t = tagOf.get(c.cat) || '', old = prevMap.get(c.cat), pc = cur.total ? c.amount / cur.total * 100 : 0;
       const chg = comparison ? (old ? `${c.amount >= old ? '▲' : '▼'}${Math.abs((c.amount - old) / old * 100).toFixed(0)}%` : '新增') : '';
-      return `<li><button class="ps-category-open" type="button" ${category ? 'data-product-detail' : 'data-cat'}="${esc(c.cat)}"><span class="ps-ch"><span>${esc(c.cat)}${t ? `<u class="${t}">${rankLabel(t)}</u>` : ''}</span><b>¥${wan(c.amount)} · ${pc.toFixed(1)}%</b></span><span class="ps-bar ${t}"><i style="width:${max ? Math.max(2, c.amount / max * 100) : 0}%"></i>${max && real.length > 2 ? `<em style="left:${(cur.total - (category ? 0 : unk)) / real.length / max * 100}%" title="${tier}平均 ¥${wan((cur.total - (category ? 0 : unk)) / real.length)}"></em>` : ''}</span><span class="ps-cf"><span>${c.orders.size} 单</span><span class="${old && c.amount < old ? 'down' : 'up'}">${chg}</span></span></button></li>`;
+      return `<li><button class="ps-category-open" type="button" ${category ? 'data-product-detail' : 'data-cat'}="${esc(c.cat)}"><span class="ps-ch"><span>${esc(c.cat)}${t ? `<u class="${t}">${rankLabel(t)}</u>` : ''}</span><b>¥${wan(c.amount)} · ${pc.toFixed(1)}%</b></span><span class="ps-bar ${t}"><i style="width:${max ? Math.max(0,c.amount / max * 100) : 0}%"></i>${max && real.length > 2 ? `<em style="left:${(cur.total - (category ? 0 : unk)) / real.length / max * 100}%" title="${tier}平均 ¥${wan((cur.total - (category ? 0 : unk)) / real.length)}"></em>` : ''}</span><span class="ps-cf"><span>${c.orders.size} 单</span><span class="${old && c.amount < old ? 'down' : 'up'}">${chg}</span></span></button></li>`;
     }).join('') || '<li class="ps-empty">该区间没有成交订单</li>';
     $('#psMore').hidden = current.length <= 8;
     $('#psMore').textContent = state.showAll ? '收起' : '显示全部';
@@ -743,7 +698,8 @@
     $('#psOrderShareStyle').value = prefs.shareStyle;
     $('#psOrderShareBasis').value = prefs.shareBasis;
     $('#psOrderTrendStyle').value = prefs.trendStyle;
-    $('#psArea').innerHTML = prefs.trendStyle === 'bars' ? orderColumns(cur) : area(cur);
+
+    $('#psArea').innerHTML=months.length?CrmViz.timeline(months.map(([k,value])=>({k,value})),{type:prefs.trendStyle,title:'月度成交订单数',series:'成交订单',unit:'单',showAvg:true}):'<p class="ps-empty">暂无月度订单</p>';
     const catKinds = new Map();
     for (const row of cur.rows) { const k = catKinds.get(row.category) || { new: 0, old: 0, newC: new Set(), oldC: new Set() }; const kind = customerKinds.get(row.order.id), owner = customerOwners.get(row.order.id); if (kind === 'new' || kind === 'old') { k[kind]++; if (owner) k[kind + 'C'].add(owner); } catKinds.set(row.category, k); }
     $('#psOrderSummary').innerHTML = cur.cats.filter(c => c.count).map(c => { const k = catKinds.get(c.cat) || { new: 0, old: 0, newC: new Set(), oldC: new Set() }; return `<li><button type="button" data-order-filter="${esc(c.cat)}"><span>${esc(c.cat)}</span><b>${c.count} 单</b><small>${c.amount ? '¥' + wan(c.amount) : '—'}</small><span class="ps-cm-mini" aria-label="新客户 ${k.newC.size} 位 ${k.new} 单，老客户 ${k.oldC.size} 位 ${k.old} 单"><i class="new" style="flex:${k.new}"></i><i class="old" style="flex:${k.old}"></i><i class="rest" style="flex:${c.count - k.new - k.old}"></i></span><small class="ps-cm-split"><em class="n"><i></i>新客 <b>${k.newC.size}</b> 位 · ${k.new} 单</em><em class="o"><i></i>老客 <b>${k.oldC.size}</b> 位 · ${k.old} 单</em></small></button></li>`; }).join('');

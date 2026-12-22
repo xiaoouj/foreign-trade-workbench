@@ -482,7 +482,7 @@ function initDocs() {
   const cs = $('#d_currency');
   cs.innerHTML = CURRENCIES.map((c) => `<option ${c === 'USD' ? 'selected' : ''}>${c}</option>`).join('');
   const cl = $('#d_client');
-  cl.innerHTML = '<option value="">— 手动输入 —</option>' + clients.map((c) => `<option value="${c.id}">${esc(c.company)}</option>`).join('');
+  cl.innerHTML = '<option value="">— 手动输入 —</option>' + clients.map((c) => `<option value="${esc(c.id)}" data-client-id="${esc(c.id)}">${esc(c.company)}</option>`).join('');
 
   if (docLogo) { const p = $('#d_logo_preview'); p.src = docLogo; p.classList.remove('hidden'); }
   $('#d_logo').addEventListener('change', (e) => {
@@ -581,7 +581,7 @@ function loadQuoteIntoDoc(q) {
   if (q.currency && [...$('#d_currency').options].some((o) => o.value === q.currency)) $('#d_currency').value = q.currency;
   applyRate(false);
   // 客户
-  const linked = clients.find((c) => c.id === q.clientId || c.company === q.clientName);
+  const linked = window.FTWClientCode ? window.FTWClientCode.find(clients, q) : clients.find((c) => c.id === q.clientId || c.company === q.clientName);
   if (linked && $('#d_client')) {
     $('#d_client').value = linked.id;
     $('#b_name').value = linked.company || '';
@@ -597,6 +597,7 @@ function loadQuoteIntoDoc(q) {
     $('#b_name').value = q.clientName || '';
     $('#b_contact').value = q.contactName || '';
   }
+  refreshDocClients();
   // 付款/交期/备注
   $('#d_payment').value = q.paymentTerms || (q.depositPercent==null?'':`${q.depositPercent}% deposit, ${100-q.depositPercent}% balance`);
   $('#d_tradeTerm').value=q.tradeTerms||'';
@@ -621,10 +622,10 @@ window.loadQuoteIntoDoc = loadQuoteIntoDoc;
 function refreshDocClients() {
   const select=$('#d_client');if(!select)return;
   const selected=select.value;
-  select.innerHTML='<option value="">— 手动输入 —</option>'+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.company)}${c.country?' · '+esc(c.country):''}</option>`).join('');
+  select.innerHTML='<option value="">— 手动输入 —</option>'+clients.map(c=>`<option value="${esc(c.id)}" data-client-id="${esc(c.id)}">${esc(c.company)}${c.country?' · '+esc(c.country):''}</option>`).join('');
   select.value=clients.some(c=>c.id===selected)?selected:'';
   const input=select.previousElementSibling?.querySelector('input');
-  if(input)input.value=select.selectedOptions[0]?.text || '';
+  if(input)input.value=window.ftwSelectedLabel?.(select.selectedOptions[0]) ?? select.selectedOptions[0]?.text ?? '';
 }
 let docBanks=[];
 async function refreshDocBanks() {

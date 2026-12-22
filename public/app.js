@@ -4,30 +4,54 @@ function newestRecords(a,b,dateField) {
   return time(b)-time(a)||stamp(b.createdAt)-stamp(a.createdAt)||stamp(b.updatedAt)-stamp(a.updatedAt);
 }
 
-// 单号排序键：取单号尾部连续数字的后 6 位，按数值比较。
-// 单号结构：ST + 业务员编号(2位) + 年份(2位) + 序号(4位)。
-//   例 ST99260112 = 业务员 06 / 2026 年 / 第 0112 号。
-// 排序只看「年份 + 序号」（即后 6 位），忽略公司前缀与业务员编号。
-// 例：ST99260112 → 260112、ST98260111 → 260111、CA9823010901 → 010901、156 → 156
-// 无尾部数字时返回 null（排序时排最后）。
-function docNoKey(value) {
-  const s = String(value == null ? '' : value).trim();
-  const m = s.match(/(\d+)(?!.*\d)/);
+// 单号排序键：从前往后解析「年份（20XX 或 15–39）→ 流水序号 → 子号后缀(-1)」，
+// 忽略公司前缀（ST/CA/PI）与业务员编号（01/02/06/08）及尾部字母（如 CN），彻底避免
+// 历史长单号（如 ST9223860920、ST922500126、CA92-220126001）因截尾 6 位导致跨年串位。
+// 无有效数字或未填写时返回 null（无论升降序一律排在最后）。
+function docNoParts(value) {
+  const s = String(value == null ? '' : value).normalize('NFKC').trim();
+  if (!s || s === '未填写') return null;
+  let m = s.match(/^([A-Za-z]{1,4}\d{2})[-_]?(20\d{2})(\d+?)(?:[-_](\d+))?[A-Za-z]*$/);
+  if (m) return { prefix: m[1].toUpperCase(), year: Number(m[2]), seq: Number(m[3]), sub: m[4] ? Number(m[4]) : 0 };
+  m = s.match(/^([A-Za-z]{1,4}\d{2})[-_]?(\d{2})(\d+?)(?:[-_](\d+))?[A-Za-z]*$/);
+  if (m) {
+    const yy = Number(m[2]);
+    if (yy >= 15 && yy <= 39) return { prefix: m[1].toUpperCase(), year: 2000 + yy, seq: Number(m[3]), sub: m[4] ? Number(m[4]) : 0 };
+  }
+  m = s.match(/(\d{4,})\s*[-_]\s*(\d+)[A-Za-z]*$/);
+  if (m) {
+    const tail = m[1].slice(-6);
+    const yy = tail.length >= 6 ? Number(tail.slice(0, 2)) : 0;
+    const year = yy >= 15 && yy <= 39 ? 2000 + yy : 0;
+    return { prefix: '', year, seq: Number(year ? tail.slice(2) : tail), sub: Number(m[2]) };
+  }
+  m = s.match(/(\d+)(?!.*\d)/);
   if (!m) return null;
-  const n = Number(m[1].slice(-6));
-  return Number.isFinite(n) ? n : null;
+  const tail = m[1].slice(-6);
+  const yy = tail.length >= 6 ? Number(tail.slice(0, 2)) : 0;
+  const year = yy >= 15 && yy <= 39 ? 2000 + yy : 0;
+  const seq = Number(year ? tail.slice(2) : tail);
+  return Number.isFinite(seq) ? { prefix: '', year, seq, sub: 0 } : null;
 }
-// 生成「按单号」比较器：无尾部数字的排最后，其余按后 6 位数值**降序**
-//（年份+序号大的在前 —— 最新的单号在第 1 页，与原「按日期倒序」的观感一致）
+function docNoKey(value) {
+  const parts = docNoParts(value);
+  return parts ? parts.year * 1e8 + parts.seq : null;
+}
+function compareDocNo(aVal, bVal, dir = -1) {
+  const pa = docNoParts(aVal), pb = docNoParts(bVal);
+  const sa = String(aVal == null ? '' : aVal).normalize('NFKC').trim();
+  const sb = String(bVal == null ? '' : bVal).normalize('NFKC').trim();
+  if (!pa && !pb) return sa.localeCompare(sb) * dir;
+  if (!pa) return 1;
+  if (!pb) return -1;
+  if (pa.year !== pb.year) return (pa.year - pb.year) * dir;
+  if (pa.seq !== pb.seq) return (pa.seq - pb.seq) * dir;
+  if (pa.sub !== pb.sub) return (pa.sub - pb.sub) * dir;
+  return sa.localeCompare(sb) * dir;
+}
+// 生成「按单号」比较器：无有效数字的排最后，其余按「年份 → 流水号 → 子号」**降序**
 function byDocNo(field) {
-  return (a, b) => {
-    const ka = docNoKey(a && a[field]);
-    const kb = docNoKey(b && b[field]);
-    if (ka === null && kb === null) return 0;
-    if (ka === null) return 1;
-    if (kb === null) return -1;
-    return kb - ka;
-  };
+  return (a, b) => compareDocNo(a && a[field], b && b[field], -1);
 }
 // ====== 外贸人工作台 前端逻辑 ======
 const $ = (s) => document.querySelector(s);
@@ -136,11 +160,7 @@ function refreshDashboardOnEnter() {
   const now = Date.now();
   if (now - dashLastReload < 1200) return;
   dashLastReload = now;
-  Promise.resolve()
-    .then(() => (window.refreshInquiries ? window.refreshInquiries() : null))
-    .then(() => loadAll())
-    .then(() => { try { renderDashboard(); } catch (e) { console.error('renderDashboard', e); } })
-    .catch((e) => console.error('仪表盘自动刷新失败', e));
+  refreshBusinessView('dashboard');
 }
 
 // Native loaders redraw their own views. Share an in-flight navigation refresh
@@ -150,22 +170,26 @@ async function refreshBusinessView(view) {
   if (!currentUser) return;
   const actor = currentUser.id;
   const routes = {
-    clients: [loadAll, window.refreshInquiries], orders: [loadAll, refreshOrderCategorySettings],
+    dashboard: [loadAll, window.refreshInquiries],
+    clients: [loadAll, window.refreshInquiries], orders: [loadAll, refreshOrderCategorySettings, window.loadShipments],
     quotations: [loadAll, refreshOrderCategorySettings], enquiry: [loadAll, window.refreshInquiries],
     performance: [loadAll, window.refreshInquiries], inqstats: [loadAll, window.refreshInquiries], prodstats: [loadAll, refreshOrderCategorySettings],
     reports: [loadAll, window.refreshInquiries], suppliers: [window.loadSuppliers],
-    shipments: [loadAll, window.loadShipments], finance: [loadAll, window.loadFinance],
+    shipments: [loadAll, window.loadShipments], finance: [loadAll, window.loadFinance, window.loadShipments],
     'order-detail': [loadAll, window.loadShipments, refreshOrderCategorySettings], 'client-detail': [loadAll, window.refreshInquiries]
   };
   const loaders = routes[view];
   if (!loaders) return;
+  // A core refresh also reads quotations. Request the linked enquiries once,
+  // concurrently, instead of triggering two additional reads as replies arrive.
+  if (loaders.includes(loadAll) && !loaders.includes(window.refreshInquiries)) loaders.push(window.refreshInquiries);
   try {
     await Promise.all(loaders.filter(Boolean).map(loader => {
       const scope = loader === loadAll ? 'core' : loader === window.refreshInquiries ? 'inquiries'
         : loader === refreshOrderCategorySettings ? 'order-categories' : view;
       const key = String(actor) + ':' + scope;
       if (!navigationLoads.has(key)) {
-        navigationLoads.set(key, Promise.resolve().then(loader).finally(() => navigationLoads.delete(key)));
+        navigationLoads.set(key, Promise.resolve().then(loader === loadAll ? () => loadAll({ inquiriesRequested: true }) : loader).finally(() => navigationLoads.delete(key)));
       }
       return navigationLoads.get(key);
     }));
@@ -194,7 +218,7 @@ function activateView(view, initial = false) {
     view = 'dashboard';
   }
   if (!VALID_VIEWS.includes(view)) view = 'dashboard';
-  if (!document.getElementById('view-' + view)?.classList.contains('active')) window.scrollTo({top:0,left:0,behavior:'instant'});
+  if (!document.getElementById('view-' + view)?.classList.contains('active')) document.querySelector('.app>.content>main')?.scrollTo({top:0,left:0,behavior:'instant'});
   if (view !== 'clients') clientFollowFilter = false;
   $$('.nav-item').forEach((x) => x.classList.remove('active'));
   $$('.view').forEach((x) => x.classList.remove('active'));
@@ -210,7 +234,8 @@ function activateView(view, initial = false) {
   updateTopbar(view);
   if (view === 'client-detail') renderClientDetail();
   if (view === 'order-detail' && typeof renderSalesOrder==='function') renderSalesOrder();
-  if (view === 'dashboard') refreshDashboardOnEnter();
+  if (view === 'dashboard' && initial) { dashLastReload=Date.now(); renderDashboard(); }
+  else if (view === 'dashboard') refreshDashboardOnEnter();
   else if (!initial) refreshBusinessView(view);
   if (view === 'prodstats') window.loadProdStats?.();
   // 客户列表：视图刚显示出来才量得到容器宽度，这里再适配一次列宽
@@ -220,19 +245,24 @@ function activateView(view, initial = false) {
   }
   // 视图激活钩子：供 settings.js 等扩展模块在进入页面时渲染内容
   if (typeof window.onViewActivated === 'function') window.onViewActivated(view);
+  document.dispatchEvent(new CustomEvent('ftw:view-activated',{detail:view}));
 }
 
 // 窗口尺寸变化：列宽重新适配容器（否则拉窄窗口又会出现横向滚动/列被盖住）
 let clResizeTimer = null;
-window.addEventListener('resize', () => {
+function resizeClientTable() {
   clearTimeout(clResizeTimer);
   clResizeTimer = setTimeout(() => {
     const sec = document.getElementById('view-clients');
     if (sec && sec.classList.contains('active') && typeof clApplyWidths === 'function') {
       try { clApplyWidths(); } catch (e) {}
     }
-  }, 160);
-});
+  }, 100);
+}
+// A sidebar toggle changes the container without changing the viewport.
+const clientSurface = document.querySelector('.app>.content>main');
+if (clientSurface && typeof ResizeObserver==='function') new ResizeObserver(resizeClientTable).observe(clientSurface);
+window.addEventListener('resize',resizeClientTable);
 function switchView(view) {
   // 统一走 hash，由 hashchange 完成激活，保证地址栏与视图一致
   if (('#/' + view) === location.hash) activateView(view);
@@ -246,6 +276,7 @@ $$('.nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.da
 // ---------- 侧边栏分组折叠 ----------
 function setGroupCollapsed(group, collapsed) {
   group.classList.toggle('collapsed', collapsed);
+  group.querySelector('.nav-group-title')?.setAttribute('aria-expanded',String(!collapsed));
   const key = group.dataset.group || '';
   const saved = LS.get('navGroups', {});
   saved[key] = collapsed;
@@ -257,6 +288,10 @@ function initNavGroups() {
     const title = group.querySelector('.nav-group-title');
     if (!title) return;
     if (saved[group.dataset.group]) group.classList.add('collapsed');
+    title.tabIndex=0;
+    title.setAttribute('role','button');
+    title.setAttribute('aria-expanded', String(!group.classList.contains('collapsed')));
+    title.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();title.click()}});
     title.addEventListener('click', () => setGroupCollapsed(group, !group.classList.contains('collapsed')));
   });
 }
@@ -273,7 +308,7 @@ const VIEW_TITLES = {
 function updateTopbar(view) {
   const title = VIEW_TITLES[view] || '仪表盘';
   const pt = $('#pageTitle'); if (pt) pt.textContent = title;
-  const bc = $('#pageBreadcrumb'); if (bc) bc.textContent = '外贸工作台 / ' + title;
+  const bc = $('#pageBreadcrumb'); if (bc) bc.textContent = document.querySelector('.nav-item.active')?.closest('.nav-group')?.querySelector('.nav-group-title span')?.textContent || '外贸工作台';
   document.title = title + ' · 外贸工作台';
   const av = $('#tbAvatar');
   if (av && currentUser) av.textContent = String(currentUser.name || currentUser.username || 'A').slice(0, 1).toUpperCase();
@@ -301,13 +336,13 @@ function bindTopbar() {
     });
   };
   const gs = $('#globalSearch');
-  if (gs) {
+  if (gs && !window.openFlowSearch) {
     gs.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       const t = gs.value.trim();
       if (!t) return;
       const q = t.toLowerCase();
-      const hitClient = clients.find((c) => FTWCountry.matches(c.country,q) || [c.company, c.contactName, c.country, c.contactEmail].some((v) => String(v || '').toLowerCase().includes(q)));
+      const hitClient = clients.find(c=>FTWClientCode.exact(c,q)) || clients.find((c) => FTWClientCode.matches(c,q) || FTWCountry.matches(c.country,q) || [c.company, c.contactName, c.country, c.contactEmail].some((v) => String(v || '').toLowerCase().includes(q)));
       const inqs = window.getAllInquiries ? window.getAllInquiries() : [];
       const hitInq = inqs.find((i) => [i.clientName, i.product, i.country, i.contactName].some((v) => String(v || '').toLowerCase().includes(q)));
       const hitOrder = orders.find((o) => [o.orderNo, o.clientName, o.country].some((v) => String(v || '').toLowerCase().includes(q)));
@@ -567,15 +602,15 @@ function userOrders() {
   return orders.filter((o) => o.owner === currentUser.id);
 }
 
-async function loadAll() {
+async function loadAll({inquiriesRequested=false}={}) {
   const actor=currentUser?.id;
   if(window.__loadAllP&&window.__loadAllActor===actor)return window.__loadAllP;
   window.__loadAllActor=actor;
   window.crmSalesFeedback?.('orders','pending');
-  const pending=ftwDashLoad('core',()=>_loadAll(actor)).then(value=>{if(actor===currentUser?.id)window.crmSalesFeedback?.('orders','ready');return value;},error=>{if(actor===currentUser?.id)window.crmSalesFeedback?.('orders','error');throw error;}).finally(()=>{if(window.__loadAllP===pending)window.__loadAllP=null;});
+  const pending=ftwDashLoad('core',()=>_loadAll(actor,inquiriesRequested)).then(value=>{if(actor===currentUser?.id)window.crmSalesFeedback?.('orders','ready');return value;},error=>{if(actor===currentUser?.id)window.crmSalesFeedback?.('orders','error');throw error;}).finally(()=>{if(window.__loadAllP===pending)window.__loadAllP=null;});
   window.__loadAllP=pending;return pending;
 }
-async function _loadAll(actor=currentUser?.id) {
+async function _loadAll(actor=currentUser?.id,inquiriesRequested=false) {
   const [c, o] = await Promise.all(['/api/clients', '/api/orders'].map(async path => {
     const response = await api(path);
     if (!response.ok) throw new Error('工作台数据加载失败');
@@ -585,7 +620,7 @@ async function _loadAll(actor=currentUser?.id) {
   }));
   if(actor!==currentUser?.id)return;
   clients = c; orders = o;window.__crmCoreDataOwner=actor;
-  if(!window.crmClientRender)backfillClientCreated(); initClientFilters();
+  initClientFilters();
   renderClients(); renderOrders(); renderDashboard();
   // 客户速览抽屉开着时同步重渲染，避免编辑保存后抽屉里是旧数据（v20260902d）
   try {
@@ -593,9 +628,9 @@ async function _loadAll(actor=currentUser?.id) {
     if (window.__openClientDrawerId && _dr && _dr.classList.contains('open')) openClientDrawer(window.__openClientDrawerId);
   } catch { /* 非关键增强 */ }
   // 加载报价数据
-  safe(window.loadQuotations);
+  safe(()=>window.loadQuotations?.({ fromCore:true }));
   // 通知其他模块（询盘/业绩）数据已就绪
-  window.dispatchEvent(new Event('ftw:dataReady'));
+  window.dispatchEvent(new CustomEvent('ftw:dataReady',{detail:{inquiriesRequested}}));
   clearTimeout(orderExchangeRefreshTimer);
   orderExchangeRefreshTimer = null;
   orderExchangePolls = 0;
@@ -638,7 +673,7 @@ window.addEventListener('ftw:orderExchangeReady', () => {
 // ---------- 仪表盘 ----------
 function renderDashboard() {
   const v = $('#view-dashboard');
-  if (!v) return;
+  if (!v?.classList.contains('active')) return;
   const today = todayStr();
   const month = today.slice(0, 7);
   const inqs = window.getAllInquiries ? window.getAllInquiries() : [];
@@ -663,7 +698,7 @@ function renderDashboard() {
   }
   const dateEl = $('#dashDate');
   if (dateEl) dateEl.textContent = new Date().toLocaleDateString('zh-CN', {month:'long',day:'numeric',weekday:'long'});
-  renderWorldClocks();
+  tickTimezones();
   renderDashKpis();
   // 工作台业务面板
   renderPipeline();
@@ -743,6 +778,7 @@ function renderDashKpis() {
   if (statFollow) statFollow.closest('.stat-card').classList.toggle('db-attention',pending.length>0);
   const followFlag=$('#followKpiFlag');if(followFlag)followFlag.hidden=!pending.length;
   const navigation=$('.sidebar [data-view="enquiry"]');if(navigation){let badge=navigation.querySelector('.db-nav-badge');if(!badge){badge=document.createElement('span');badge.className='db-nav-badge';navigation.append(badge);}badge.textContent=pending.length;badge.hidden=!pending.length;}
+  if (!document.getElementById('view-dashboard')?.classList.contains('active')) return;
   // 当月报价：与「报价管理」页同源（报价单记录，按创建月份），保证两处数字一致
   const qts = (typeof window.getAllQuotations === 'function') ? window.getAllQuotations() : [];
   const monthQuotes = qts.filter((q) => {
@@ -797,16 +833,16 @@ function ensureFlowAssistant() {
     <div class="fc-head"><span>AI 工作助手</span><span class="fc-sub" id="aiChatSub">对话式管理 CRM · 数据实时</span></div>
     <div class="ai-chat-body" id="aiChatBody">
       <div class="ai-msg assistant">
-        <div class="ai-bubble">你好！我是 AI 管家 2.0，可以查客户、建客户/询盘/联系人、记沟通、建任务、跳转页面——写操作会先给你确认卡片。试试：「帮我新增客户：Acme Trading 德国 展会认识」。</div>
+        <div class="ai-bubble">你好！我是 AI 工作助手，支持查报价/订单单号、统计今年成交客户与业绩、查客户/询盘/产品价格，以及建任务/更新状态（写操作均会先弹确认卡）。直接问就行！</div>
       </div>
     </div>
     <div class="ai-sugs" id="aiSugs">
+      <button class="ai-sug">报价单到多少号了？</button>
+      <button class="ai-sug">最新的订单号是多少？</button>
+      <button class="ai-sug">今年成交多少客户了？</button>
+      <button class="ai-sug">按国家统计一下今年成交额</button>
       <button class="ai-sug">今天该跟进哪些客户？</button>
       <button class="ai-sug">最近7天有哪些新询盘？</button>
-      <button class="ai-sug">总结当前商机情况</button>
-      <button class="ai-sug">帮我创建任务：本周五整理报价单</button>
-      <button class="ai-sug">查一下客户总数和各阶段分布</button>
-      <button class="ai-sug">帮我记录：今天和客户电话沟通了试单细节</button>
     </div>
     <div class="ai-chat-input">
       <button id="aiChatAttach" class="ai-attach" type="button" title="上传文件（PDF/Word/Excel/TXT/CSV），AI 将解析内容用于登记客户/更新状态">📎</button>
@@ -857,8 +893,10 @@ function renderPipeline() {
     const rows=inquiries.filter(q=>(q.status||'新询盘')===stage.code);
     return {...stage,count:rows.length,amount:rows.reduce((sum,q)=>sum+(toCNY(Number(q.expectedAmount)||0,q.currency)||0),0),tone:dashboardStageKey(stage.code)};
   });
-  const maximum=Math.max(1,...stages.map(s=>s.count));
-  host.innerHTML=`<div class="db-funnel" role="img" aria-label="本月询盘阶段分布">${stages.filter(s=>s.count).map(s=>`<span style="flex:${s.count};background:var(--s-${s.tone})" title="${esc(s.label)} ${s.count}"></span>`).join('')}</div><div class="db-pipeline-stages">${stages.map(stage=>`<button type="button" class="db-pipeline-row" data-dashboard-stage="${esc(stage.code)}">${dashboardStageTag(stage.label)}<span class="db-pipeline-track"><i style="width:${stage.count/maximum*100}%;background:var(--s-${stage.tone})"></i></span><span class="db-pipeline-count">${stage.count}</span><span class="db-pipeline-amount">${stage.amount?fmtMoney(stage.amount):'—'}</span></button>`).join('')}</div><div class="db-pipeline-foot"><span>本月询盘 <b>${inquiries.length}</b> 条</span><span>成交率 <b>${Math.round(inquiries.filter(q=>q.status==='成交').length/inquiries.length*100)}%</b></span></div>`;
+  host.innerHTML=CrmViz.rank(stages.map(s=>({key:s.code,name:s.label,n:s.count,extra:s.amount?fmtMoney(s.amount):'—',color:CrmViz.stage(s.code)})),{attr:'data-dashboard-stage'})+
+   '<div class="vz-fin-h">'+CrmViz.stat('本月询盘',inquiries.length)+CrmViz.stat('成交率',CrmViz.percent(inquiries.filter(q=>q.status==='成交').length,inquiries.length))+'</div>';
+  const other=inquiries.length-stages.reduce((n,s)=>n+s.count,0);
+  if(other>0)host.innerHTML+='<div class="vz-foot">另有 '+other+' 条询盘未列入以上阶段</div>';
   host.querySelectorAll('[data-dashboard-stage]').forEach(button=>button.onclick=()=>openDashboardInquiryStage(button.dataset.dashboardStage));
 }
 
@@ -1007,6 +1045,114 @@ function aiChatScroll() {
   if (body) body.scrollTop = body.scrollHeight;
 }
 
+// 轻量安全 Markdown 渲染器（专用于 AI 助手回复：先做 HTML 转义防 XSS，再渲染标题/加粗/斜体/代码/列表/表格/引用）
+function renderAiMarkdown(md) {
+  const src = String(md || '').replace(/\r\n?/g, '\n').trim();
+  if (!src) return '';
+  const codeBlocks = [];
+  const withPlaceholders = src.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(`<pre class="ai-md-pre"><code${lang ? ' class="lang-' + esc(lang) + '"' : ''}>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+    return `\n@@CODEBLOCK_${idx}@@\n`;
+  });
+
+  const renderInline = (raw) => {
+    const inlineCodes = [];
+    let s = esc(raw).replace(/`([^`\n]+)`/g, (_, code) => {
+      const idx = inlineCodes.length;
+      inlineCodes.push(`<code class="ai-md-code">${code}</code>`);
+      return `@@INLINECODE_${idx}@@`;
+    });
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    s = s.replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([\s\S]+?)__/g, '<strong>$1</strong>');
+    s = s.replace(/~~([\s\S]+?)~~/g, '<del>$1</del>');
+    s = s.replace(/(^|[\s(（【「“])\*([^*\n]+?)\*(?=$|[\s.,!?;:，。！？；：)）】」”])/g, '$1<em>$2</em>');
+    return s.replace(/@@INLINECODE_(\d+)@@/g, (_, i) => inlineCodes[Number(i)] || '');
+  };
+
+  const splitRow = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const isSepLine = (line) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(line.trim());
+
+  const lines = withPlaceholders.split('\n');
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) { i++; continue; }
+
+    const cbMatch = trimmed.match(/^@@CODEBLOCK_(\d+)@@$/);
+    if (cbMatch) { out.push(codeBlocks[Number(cbMatch[1])] || ''); i++; continue; }
+
+    if (/^(?:[-*_]\s*){3,}$/.test(trimmed)) { out.push('<hr class="ai-md-hr">'); i++; continue; }
+
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      const lvl = Math.min(4, hMatch[1].length);
+      out.push(`<div class="ai-md-h ai-md-h${lvl}">${renderInline(hMatch[2])}</div>`);
+      i++; continue;
+    }
+
+    if (trimmed.includes('|') && i + 1 < lines.length && isSepLine(lines[i + 1])) {
+      const headers = splitRow(trimmed);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !/^@@CODEBLOCK_\d+@@$/.test(lines[i].trim())) {
+        bodyRows.push(splitRow(lines[i]));
+        i++;
+      }
+      const thead = '<thead><tr>' + headers.map((h) => `<th>${renderInline(h)}</th>`).join('') + '</tr></thead>';
+      const tbody = '<tbody>' + bodyRows.map((row) => '<tr>' + headers.map((_, ci) => `<td>${renderInline(row[ci] ?? '')}</td>`).join('') + '</tr>').join('') + '</tbody>';
+      out.push(`<div class="ai-md-tbl-wrap"><table class="ai-md-tbl">${thead}${tbody}</table></div>`);
+      continue;
+    }
+
+    if (/^>\s?/.test(trimmed)) {
+      const qLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        qLines.push(renderInline(lines[i].trim().replace(/^>\s?/, '')));
+        i++;
+      }
+      out.push(`<blockquote class="ai-md-quote">${qLines.join('<br>')}</blockquote>`);
+      continue;
+    }
+
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(`<li>${renderInline(lines[i].trim().replace(/^[-*•]\s+/, ''))}</li>`);
+        i++;
+      }
+      out.push(`<ul class="ai-md-list">${items.join('')}</ul>`);
+      continue;
+    }
+
+    if (/^\d+[.)]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\d+[.)]\s+/.test(lines[i].trim())) {
+        items.push(`<li>${renderInline(lines[i].trim().replace(/^\d+[.)]\s+/, ''))}</li>`);
+        i++;
+      }
+      out.push(`<ol class="ai-md-list">${items.join('')}</ol>`);
+      continue;
+    }
+
+    const para = [];
+    while (i < lines.length) {
+      const cur = lines[i].trim();
+      if (!cur || /^@@CODEBLOCK_\d+@@$/.test(cur) || /^(#{1,4})\s+/.test(cur) || /^(?:[-*_]\s*){3,}$/.test(cur)
+          || /^>\s?/.test(cur) || /^[-*•]\s+/.test(cur) || /^\d+[.)]\s+/.test(cur)
+          || (cur.includes('|') && i + 1 < lines.length && isSepLine(lines[i + 1]))) break;
+      para.push(renderInline(cur));
+      i++;
+    }
+    if (para.length) out.push(`<p class="ai-md-p">${para.join('<br>')}</p>`);
+  }
+  return `<div class="ai-md">${out.join('')}</div>`;
+}
+window.renderAiMarkdown = renderAiMarkdown;
+
 function aiChatBubble(role, html) {
   const body = $('#aiChatBody');
   if (!body) return;
@@ -1069,6 +1215,7 @@ function wireAgentCardsIn(host, entry) {
           aiChatHistory.push({ role: 'assistant', content: aiDoneText(meta.doneMsg(params)) });
           wireAiGoLinks();
           if (typeof loadAll === 'function') loadAll().catch(() => {});
+          if (typeof loadQuotations === 'function') loadQuotations().catch(() => {});
           if (typeof loadTasks === 'function') loadTasks().catch(() => {});
           window.dispatchEvent(new Event('ftw:dataReady'));
         } else {
@@ -1164,7 +1311,7 @@ async function sendAiChat(text) {
     if (!r.ok) throw new Error(j.error || 'AI 调用失败');
 
     const parts = [];
-    if (j.text) parts.push(esc(j.text).replace(/\n/g, '<br>'));
+    if (j.text) parts.push(renderAiMarkdown(j.text));
     const queryCards = (j.queryResults || []).map((q) => (window.agentQueryCardHtml ? agentQueryCardHtml(q) : '')).join('');
     if (queryCards) parts.push(queryCards);
 
@@ -1184,7 +1331,7 @@ async function sendAiChat(text) {
     aiChatDocs = []; aiChatDoc = null; // 文件内容一次性注入，避免下一轮重复携带
 
     // navigate 动作直接执行（低风险，无需确认）
-    const viewNames = { dashboard: '工作台', clients: '客户资料', enquiry: '询盘商机', orders: '订单数据', tasks: '任务日历', quotations: '报价管理', reminders: '提醒中心', products: '产品库', suppliers: '供应商' };
+    const viewNames = { dashboard: '工作台', clients: '客户资料', enquiry: '询盘商机', orders: '订单数据', tasks: '任务日历', quotations: '报价管理', reminders: '提醒中心', products: '产品库', suppliers: '供应商', shipments: '出货', performance: '业绩进度', prodstats: '产品与订单分析', inqstats: '询盘分析' };
     for (const nv of actions.filter((a) => a && a.tool === 'navigate')) {
       const v = nv.params && nv.params.view;
       if (v && viewNames[v]) {
@@ -1226,7 +1373,7 @@ function initAiChat(div) {
     const parts = [];
     if (m.content) {
       const clean = String(m.content).replace(/ACTION\s*[:：]\s*\{[^\n]*\}/g, '').trim();
-      if (clean) parts.push(esc(clean).replace(/\n/g, '<br>'));
+      if (clean) parts.push(m.role === 'assistant' ? renderAiMarkdown(clean) : esc(clean).replace(/\n/g, '<br>'));
     }
     if (m.role === 'assistant' && Array.isArray(m.cards) && m.cards.length) {
       parts.push(m.cards.map((a, i) => aiCardHtmlWithStatus(a, i, a.status)).join(''));
@@ -1253,36 +1400,8 @@ function renderRevenueTrend() {
   const values=months.map(month=>orders.filter(order=>orderMonthKey(order)===month&&FTWOrderWorkflow.isDeal(order)).reduce((sum,order)=>sum+(orderCny(order)||0),0));
   const total=values.reduce((sum,value)=>sum+value,0);
   if(!total){host.innerHTML='<div class="dash-empty"><strong>暂无成交订单数据</strong><p>订单进入「生产中」后会计入成交。</p></div>';return;}
-  const W=760,H=220,PL=40,PR=4,PT=12,PB=26,IW=W-PL-PR,IH=H-PT-PB,step=IW/12;
-  const raw=Math.max(...values)/10000,mag=Math.pow(10,Math.floor(Math.log10(raw||1))),max=Math.ceil(raw/(mag/2))*(mag/2)||1;
-  const y=value=>PT+IH*(1-value/max);
-  let grid='';
-  for(let i=0;i<=4;i++){
-    const value=max*i/4,label=Number(value.toFixed(2)).toLocaleString('zh-CN');
-    grid+=`<line class="db-chart-grid" x1="${PL}" x2="${W-PR}" y1="${y(value)}" y2="${y(value)}"/><text class="db-chart-axis" x="${PL-8}" y="${y(value)+4}" text-anchor="end">${label}</text>`;
-  }
-  const bars=values.map((value,index)=>{const h=IH*value/10000/max,x=PL+index*step+step*.22;return `<rect class="db-revenue-bar${index===11?' current':''}" tabindex="0" role="img" aria-label="${months[index]}：${fmtMoney(value)}" data-revenue-month="${index}" x="${x}" y="${H-PB-h}" width="${step*.56}" height="${Math.max(1,h)}" rx="2"><title>${months[index]}：${fmtMoney(value)}</title></rect><text class="db-chart-axis" x="${x+step*.28}" y="${H-8}" text-anchor="middle">${Number(months[index].slice(5))}月</text>`;}).join('');
-  host.innerHTML=`<div class="db-chart-summary"><div><span>近 12 个月合计</span><b id="dbRevenueTotal">${fmtMoney(total)}</b></div><div><span>本月</span><b id="dbRevenueCurrent">${fmtMoney(values[11])}</b></div><div><span>月均</span><b>${fmtMoney(total/12)}</b></div><div class="db-chart-unit"><span>单位：万元</span></div></div><div class="db-chart"><div class="db-chart-scroll"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="近 12 个月收入柱状图，单位万元">${grid}${bars}</svg></div><div class="db-chart-tooltip" role="status" hidden></div></div>`;
-  const chart=host.querySelector('.db-chart'),tip=host.querySelector('.db-chart-tooltip'),svg=host.querySelector('svg');
-  const rects=[...host.querySelectorAll('[data-revenue-month]')];
-  function show(bar){
-    const index=Number(bar.dataset.revenueMonth);tip.innerHTML=months[index]+'<b>'+fmtMoney(values[index])+' CNY</b>';tip.hidden=false;
-    const box=bar.getBoundingClientRect(),frame=chart.getBoundingClientRect();
-    tip.style.left=Math.max(12,Math.min(frame.width-tip.offsetWidth-12,box.left-frame.left+box.width/2-tip.offsetWidth/2))+'px';
-    tip.style.top=Math.max(0,box.top-frame.top-tip.offsetHeight-8)+'px';
-  }
-  rects.forEach(bar=>{
-    bar.addEventListener('pointerenter',()=>show(bar));bar.addEventListener('pointerdown',()=>show(bar));bar.addEventListener('focus',()=>show(bar));
-    bar.addEventListener('keydown',event=>{
-      if(event.key==='Escape'){tip.hidden=true;return;}
-      if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();
-      const i=Number(bar.dataset.revenueMonth),next=event.key==='Home'?0:event.key==='End'?11:Math.max(0,Math.min(11,i+(event.key==='ArrowRight'?1:-1)));
-      rects[next].focus();rects[next].scrollIntoView({block:'nearest',inline:'nearest'});
-    });
-  });
-  svg.addEventListener('pointerleave',event=>{if(event.pointerType!=='touch')tip.hidden=true;});
-  svg.addEventListener('focusout',event=>{if(!svg.contains(event.relatedTarget))tip.hidden=true;});
-  host.querySelector('.db-chart-scroll').addEventListener('scroll',()=>{tip.hidden=true;});
+  host.innerHTML='<div class="vz-totals">'+CrmViz.stat('近 12 个月',fmtMoney(total))+CrmViz.stat('本月',fmtMoney(values[11]))+CrmViz.stat('月均',fmtMoney(total/12))+'</div>'+
+   CrmViz.timeline(months.map((k,i)=>({k,value:values[i]})),{title:'收入趋势',series:'成交额',money:true});
 }
 window.renderRevenueTrend = renderRevenueTrend;
 
@@ -1303,11 +1422,12 @@ function openClientDrawer(clientId) {
   if(!drawer.classList.contains('open'))window.__clientDrawerReturnFocus=document.activeElement;
   drawer.inert=false;
   window.__openClientDrawerId = clientId; // 供保存后热刷新定位（v20260902d）
-  const myOrders = orders.filter((o) => o.clientId === c.id || (o.clientName || '') === (c.company || ''));
-  const myQuotes = window.getAllQuotations ? window.getAllQuotations().filter((x) => x.clientId === c.id || (x.clientName || '') === (c.company || '')) : [];
-  const myInqs = window.getAllInquiries ? window.getAllInquiries().filter((x) => x.clientId === c.id || (x.clientName || '') === (c.company || '')) : [];
+  const matchesCustomer = clientRecordMatcher(c);
+  const myOrders = orders.filter(matchesCustomer);
+  const myQuotes = window.getAllQuotations ? window.getAllQuotations().filter(matchesCustomer) : [];
+  const myInqs = window.getAllInquiries ? window.getAllInquiries().filter(matchesCustomer) : [];
   const myComms = (window.getAllComms ? window.getAllComms() : [])
-    .filter((x) => (x.clientName || '').trim().toLowerCase() === (c.company || '').trim().toLowerCase())
+    .filter(matchesCustomer)
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const dealOrders = myOrders.filter((o) => FTWOrderWorkflow.isDeal(o));
   const cumCNY = dealOrders.reduce((s, o) => s + (orderCny(o) || 0), 0);
@@ -1318,6 +1438,7 @@ function openClientDrawer(clientId) {
       <div class="cd-avatar">${esc((c.company || '?').slice(0, 1).toUpperCase())}</div>
       <div class="cd-head-main">
         <div class="cd-name">${esc(c.company || '未命名')}</div>
+        ${clientCodeInfo(c)}
         <div class="cd-sub">${esc(c.country || '未知国家')} · ${esc(c.contactName || '-')}</div>
         <span class="tag ${gradeClass}">${esc(grade)} 级客户</span>
       </div>
@@ -1399,17 +1520,18 @@ function renderClientDetail() {
     if (body) body.innerHTML = '<div class="empty">客户不存在</div>';
     return;
   }
-  const myOrders = orders.filter((o) => o.clientId === c.id || (o.clientName || '') === (c.company || ''));
-  const myQuotes = (window.getAllQuotations ? window.getAllQuotations().filter((x) => x.clientId === c.id || (x.clientName || '') === (c.company || '')) : [])
+  const matchesCustomer = clientRecordMatcher(c);
+  const myOrders = orders.filter(matchesCustomer);
+  const myQuotes = (window.getAllQuotations ? window.getAllQuotations().filter(matchesCustomer) : [])
     .slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  const myInqs = (window.getAllInquiries ? window.getAllInquiries().filter((x) => x.clientId === c.id || (x.clientName || '') === (c.company || '')) : [])
+  const myInqs = (window.getAllInquiries ? window.getAllInquiries().filter(matchesCustomer) : [])
     .slice().sort((a, b) => (b.receivedAt || '').localeCompare(a.receivedAt || ''));
-  const myComms = (window.getAllComms ? window.getAllComms() : []).filter((x) => (x.clientName || '').trim().toLowerCase() === (c.company || '').trim().toLowerCase()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const myChats = (window.getAllChats ? window.getAllChats() : []).filter((x) => (x.clientName || '').trim().toLowerCase() === (c.company || '').trim().toLowerCase()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const myComms = (window.getAllComms ? window.getAllComms() : []).filter(matchesCustomer).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const myChats = (window.getAllChats ? window.getAllChats() : []).filter(matchesCustomer).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const qtTotalOf = (q) => (q.items || []).reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.unitPrice) || 0), 0);
   const consAll = (window.getContactsByClient ? window.getContactsByClient(c.id) : []);
   const prim = consAll.find((x) => x.isPrimary) || consAll[0];
-  const createdAtStr = (c.createdAt || c.updatedAt) ? new Date(c.createdAt || c.updatedAt).toISOString().slice(0, 10) : '-';
+  const createdAtStr = clientCreatedDay(c);
   const dealOrders = myOrders.filter((o) => FTWOrderWorkflow.isDeal(o));
   const cumCNY = dealOrders.reduce((s, o) => s + (orderCny(o) || 0), 0);
   const dealDates = dealOrders.map((o) => o.orderDate || o.deliveryDate || (o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '')).filter(Boolean).sort();
@@ -1422,11 +1544,13 @@ function renderClientDetail() {
         <div class="profile-avatar">${esc((c.company || '?').slice(0, 1).toUpperCase())}</div>
         <div>
           <div class="profile-name">${esc(c.company || '未命名')}</div>
+          ${clientCodeInfo(c)}
           <div class="profile-sub">${esc(c.country || '未知国家')} · ${esc(c.contactName || '-')}</div>
           <span class="profile-grade ${gradeClass}">${esc(gradeOf(c.stage))} 级客户</span>
         </div>
       </div>
       <div class="profile-actions">
+        ${clientCodePending(c) ? '<button class="btn btn-ghost" id="cdVerifyCode">核对档案</button>' : ''}
         <button class="btn btn-primary" id="cdNewInquiry">+ 询盘</button>
         <button class="btn btn-ghost" id="cdNewQuote">+ 报价</button>
         <button class="btn btn-ghost" id="cdNewOrder">+ 订单</button>
@@ -1462,6 +1586,8 @@ function renderClientDetail() {
   // 绑定 profile 内按钮
   const cdNewInquiry = $('#cdNewInquiry');
   if (cdNewInquiry) cdNewInquiry.onclick = () => { if (typeof openInqModal === 'function') openInqModal({ clientId: c.id, clientName: c.company, country: c.country, contactName: c.contactName, currency: 'USD', receivedAt: todayStr(), status: '新询盘' }); };
+  const cdVerifyCode = $('#cdVerifyCode');
+  if (cdVerifyCode) cdVerifyCode.onclick = () => openClientModal(c.id);
   const cdNewQuote = $('#cdNewQuote');
   if (cdNewQuote) cdNewQuote.onclick = () => { if (typeof openQuoteModal === 'function') openQuoteModal(null, { clientName: c.company, clientId: c.id, contactName: c.contactName }); };
   const cdNewOrder = $('#cdNewOrder');
@@ -1485,8 +1611,12 @@ function clientRecordDate(record,kind){
  const dateOf=v=>{if(!v)return '';const d=typeof v==='number'?fmtDateShort(v):String(v).slice(0,10);const parsed=new Date(d+'T00:00:00Z');return /^\d{4}-\d{2}-\d{2}$/.test(d)&&!isNaN(parsed)&&parsed.toISOString().slice(0,10)===d?d:'';};
  return dateOf(raw)||dateOf(record.createdAt);
 }
+function clientRecordMatcher(c) {
+  const lookup = FTWClientCode.index(clients);
+  return record => lookup(record)?.id === c.id;
+}
 function clientHistoryRecords(c){
- const match=x=>x.clientId?String(x.clientId)===String(c.id):!!c.company&&(x.clientName||'').trim().toLowerCase()===c.company.trim().toLowerCase();
+ const match=clientRecordMatcher(c);
  return {orders:orders.filter(match),quotes:(window.getAllQuotations?.()||[]).filter(match),inquiries:(window.getAllInquiries?.()||[]).filter(match),comms:(window.getAllComms?.()||[]).filter(match),chats:(window.getAllChats?.()||[]).filter(match)};
 }
 function clientYearMatches(record,kind){const year=clientHistoryYears.get(currentClientId)||'all';return year==='all'||(clientRecordDate(record,kind).slice(0,4)||'unknown')===year;}
@@ -1592,7 +1722,7 @@ function lastFollowOf(c) {
   if (window.getAllInquiries) {
     const inqs = window.getAllInquiries() || [];
     inqs.forEach((iq) => {
-      const hit = (iq.clientName || '').trim() && (iq.clientName || '').trim() === (c.company || '').trim();
+      const hit = inqMatchesClient(iq,c);
       if (!hit) return;
       if (iq.lastFollowAt) dates.push(iq.lastFollowAt);
       if (iq.receivedAt) dates.push(String(iq.receivedAt).slice(0, 10));
@@ -1626,10 +1756,7 @@ const _INQ_PHASE_MAP = { '新询盘': '初步接触', '已报价': '报价中', 
 // 询盘与客户的匹配：clientId 优先，无则公司名 trim+lowercase 宽松匹配（兼容历史数据只存名字）
 function inqMatchesClient(iq, c) {
   if (!iq || !c) return false;
-  if (iq.clientId && c.id) return String(iq.clientId) === String(c.id);
-  const a = String(iq.clientName || '').trim().toLowerCase();
-  const b = String(c.company || '').trim().toLowerCase();
-  return !!a && !!b && a === b;
+  return CRMPrototype.matches(c,iq);
 }
 // 客户名下的在途询盘（决策点A：按最近更新倒序，徽标取第一条）
 function activeInquiriesOf(c) {
@@ -1648,14 +1775,70 @@ function phaseOf(c) {
   if (clientHasOrder(c)) return '成交';
   return '未补充';
 }
-// 客户编号：由创建时间生成 YYMMDD（与询盘编号风格一致）
+// Only the server issues an archive number. It stays separate from editable fields.
 function clientCode(c) {
-  const t = c.createdAt || c.updatedAt;
-  if (!t) return '';
-  const d = new Date(t);
-  if (isNaN(+d)) return '';
-  return String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  return window.FTWClientCode.label(c);
 }
+function clientCodeAliases(c) {
+  return Array.isArray(c.codeAliases) ? c.codeAliases.filter(Boolean) : [];
+}
+function clientCodePending(c) {
+  if (c?.codeDatePending == null || clientCode(c)) return '';
+  return [c.codeDatePending && '待确认日期', !FTWCountry.resolve(c.country) && '待补国家'].filter(Boolean).join(' · ');
+}
+function clientCreatedDay(c) {
+  return c.codeDatePending ? '待确认日期' : CRMPrototype.day(c.createdAt) || '未填写';
+}
+function clientCodeBadge(c) {
+  const code = clientCode(c);
+  if (code) return clientCodeButton(code);
+  const pending = clientCodePending(c);
+  return pending ? `<small class="ftw-code-pending">${pending}</small>` : '';
+}
+function clientCodeButton(code, label = '档案编号') {
+  return `<button type="button" class="ftw-client-code" data-copy-client-code="${esc(code)}"
+    title="点击复制${label}" aria-label="复制${label} ${esc(code)}">${esc(code)}<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="5.5" y="5.5" width="8.5" height="9" rx="1.5"/><path d="M3.5 10H3A1.5 1.5 0 0 1 1.5 8.5V3A1.5 1.5 0 0 1 3 1.5h5.5A1.5 1.5 0 0 1 10 3v.5"/></svg></button>`;
+}
+function clientCodeInfo(c, editing = false) {
+  const code = c && clientCode(c);
+  const aliases = c ? clientCodeAliases(c) : [];
+  const value = c ? clientCodeBadge(c) : '<small class="ftw-code-pending">保存后自动生成</small>';
+  if (!value && !aliases.length) return '';
+  const hint = editing ? (code ? '编号已固定，修改客户资料不会重新发号。'
+    : '建档日期和国家齐全后自动发号。格式为 KH-建档年份-流水号-国家代码。') : '';
+  return `<div class="ftw-code-info">
+    <div>档案编号 ${value}</div>
+    ${aliases.length ? `<div>合并前编号 ${aliases.map(alias=>clientCodeButton(alias,'合并前编号')).join(' ')}</div>` : ''}
+    ${hint ? `<small>${hint}</small>` : ''}
+  </div>`;
+}
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-copy-client-code]');
+  if (!button) return;
+  event.stopPropagation();
+  const code = button.dataset.copyClientCode;
+  try {
+    await navigator.clipboard.writeText(code);
+  } catch {
+    // The internal HTTP site may not have the secure clipboard API.
+    const input = document.createElement('textarea');
+    input.value = code;
+    input.readOnly = true;
+    input.style.cssText = 'position:fixed;top:0;left:-9999px';
+    document.body.append(input);
+    try {
+      input.select();
+      if (!document.execCommand('copy')) throw Error();
+    } catch {
+      toast('复制失败，请手动复制档案编号');
+      return;
+    } finally {
+      input.remove();
+      button.focus({ preventScroll: true });
+    }
+  }
+  toast('已复制 ' + code);
+}, true);
 // 最新报价：取该客户最近一张报价单
 function latestQuoteOf(c) {
   if (!window.getAllQuotations) return null;
@@ -1893,7 +2076,7 @@ function applyClientColOrder() {
     if (!newOldIdx.includes(i)) newOldIdx.push(i);
   });
   newOldIdx.push(ths.length - 1);
-  newOldIdx.forEach((i) => tr.appendChild(ths[i]));
+  if (newOldIdx.some((i,j)=>i!==j)) newOldIdx.forEach((i) => tr.appendChild(ths[i]));
   // tbody 必须按 data-col key 匹配重排：thead 常残留自定义顺序，而 tbody 刚被重绘成默认顺序，
   // 此时按 thead 当前位置索引重排会退化成 identity 映射，导致 td 永久错位（v20260902e 修复）
   const keySeq = newOldIdx.map((i) => ths[i].dataset.col);
@@ -1904,7 +2087,7 @@ function applyClientColOrder() {
       const byKey = {};
       cells.forEach((td) => { if (td.dataset.col) byKey[td.dataset.col] = td; });
       const seq = keySeq.map((k) => byKey[k]).filter(Boolean);
-      if (seq.length === ths.length) seq.forEach((td) => row.appendChild(td));
+      if (seq.length === ths.length) { if (seq.some((td,i)=>td!==cells[i])) seq.forEach((td) => row.appendChild(td)); }
       else newOldIdx.forEach((i) => row.appendChild(cells[i])); // 旧缓存 td 无 data-col 时退回位置重排
     });
   }
@@ -1970,7 +2153,7 @@ const CL_COL_MIN_W = {
   check: 48, star: 56, name: 150, contact: 120, owner: 96, country: 84, phase: 88, grade: 64, source: 84,
   phone: 140, prod: 120, comm: 150, health: 74, ai: 70, created: 92, follow: 114, rel: 76, ops: 126,
 };
-function clColMinW(k) { if (/^salesYear\d{4}$/.test(k)) return 134; if(document.querySelector('#crm-clients .crm-client-table'))return ({check:40,star:36,name:200,customerPhase:86,grade:64,owner:100,phase:100,rel:110,follow:110,yearOrderCount:100,yearAmount:130,created:92,email:188,firstOrder:138,repeatWithinSixMonths:117,ops:44})[k]||64;return CL_COL_MIN_W[k] || 50; }
+function clColMinW(k) { if (/^salesYear\d{4}$/.test(k)) return 134; if(document.querySelector('#crm-clients .crm-client-table'))return ({check:38,star:36,name:184,customerPhase:86,grade:58,owner:92,phase:94,rel:90,follow:92,yearOrderCount:92,yearAmount:114,created:94,email:188,firstOrder:138,repeatWithinSixMonths:117,ops:44})[k]||64;return CL_COL_MIN_W[k] || 50; }
 
 // 拖动时的总宽同步：只累加各列（含下限），不动其它列，让被拖的列真正变宽
 function clSyncTableWidth(table, widths) {
@@ -2026,6 +2209,7 @@ function clFitWidths(table, widths) {
 // 一旦 colgroup 里混进了隐藏列，隐藏列之后的所有列宽都会整体错位——
 // 典型症状：健康度/AI 被压成 0 宽看不见，创建时间/操作列拿到上一列的宽度。
 function clSyncColgroupIfVisChanged(table) {
+  if (table?.closest('.view:not(.active),[hidden]')) return false;
   if (!table || !table.tHead || !table.tHead.rows[0]) return false;
   const tr = table.tHead.rows[0];
   const all = Array.from(tr.cells);
@@ -2039,6 +2223,7 @@ function clSyncColgroupIfVisChanged(table) {
 // 应用列宽：始终 fixed 布局 + colgroup（每个可见列一个 <col>），并适配容器宽度
 function clApplyWidths() {
   const table = document.querySelector('.cl-table');
+  if (table?.closest('.view:not(.active),[hidden]')) return null;
   if (!table || !table.tHead || !table.tHead.rows[0]) return null;
   const tr = table.tHead.rows[0];
   const widths = clLoadWidths();
@@ -2242,7 +2427,7 @@ function filteredClientBase(){
  if(clientScope==='due' && !(c.nextFollowUp && c.nextFollowUp<=todayStr()))return false;
  if(clientScope==='new'){const stamp=new Date(c.createdAt).getTime();if(!(stamp>=Date.now()-30*86400000&&stamp<=Date.now()))return false;}
  if(clientScope==='high' && !['S','A'].includes(gradeOf(c.stage)))return false;
- if(q&&!FTWCountry.matches(c.country,q)&&![c.company,c.contactName,c.contactPhone,c.contactEmail,c.country,c.source,c.productInterest].some(v=>String(v||'').toLowerCase().includes(q)))return false;
+ if(q&&!FTWClientCode.matches(c,q)&&!FTWCountry.matches(c.country,q)&&![c.company,c.contactName,c.contactPhone,c.contactEmail,c.country,c.source,c.productInterest].some(v=>String(v||'').toLowerCase().includes(q)))return false;
  for(const [id,key] of [['cfOwner','owner'],['cfCountry','country'],['cfSource','source']]){const v=val(id);if(v&&String(c[key]||'')!==(v==='__empty__'?'':v))return false;}
  const follow=val('cfFollow');if(follow==='due'&&!(c.nextFollowUp&&c.nextFollowUp<=todayStr()))return false;if(follow==='missing'&&c.nextFollowUp)return false;if(follow==='stale'&&!isStaleClient(c))return false;
  const date=c.createdAt?new Date(c.createdAt):null,day=date&&!isNaN(date)?date.toISOString().slice(0,10):'';
@@ -2287,7 +2472,7 @@ function renderClients() {
   body.innerHTML = pageRows.map((c, i) => {
     const grade = gradeOf(c.stage);
     const gradeClass = 'tag-' + String(grade).toLowerCase().replace(/\+/g, 'plus');
-    const createdStr = c.createdAt ? new Date(c.createdAt).toISOString().slice(0, 10) : '-';
+    const createdStr = clientCreatedDay(c);
     const cat = (c.tags || [])[0] || '';
     const prod = productInterestOf(c);
     const comm = latestCommOf(c);
@@ -2311,6 +2496,7 @@ function renderClients() {
           <div class="cl-name-l1">${esc(c.company || '未命名')}</div><span class="client-name-contact">${esc(c.contactName || '未填写联系人')}</span>
           ${cat ? `<span class="cl-cat">${esc(cat)}</span>` : ''}
         </button>
+        ${clientCodeBadge(c)}
       </td>
       <td data-col="contact">${esc(c.contactName || '—')}</td>
       <td data-col="owner" title="${esc(clientOwnerLabel(c))}">${esc(clientOwnerLabel(c))}</td>
@@ -2474,17 +2660,17 @@ function openClientDedup() {
       g.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
       const rows = g.map((c, i) => `<div class="dedup-row keep">
           <label><input type="checkbox" data-dedup-remove="${esc(c.id)}" /> 移除</label>
-          <b>${esc(c.company || '未命名')}</b>
-          <span class="muted">${esc(c.country || '-')} · ${esc(clientOwnerLabel(c))} · ${esc(c.contactName||'')}<br>${esc(c.contactPhone||'无电话')} · ${esc(c.contactEmail||'无邮箱')}<br>登记：${esc(c.createdAt?new Date(c.createdAt).toLocaleDateString('zh-CN'):'未填写')}</span>
+          <div><b>${esc(c.company || '未命名')}</b>${clientCodeInfo(c)}</div>
+          <span class="muted">${esc(c.country || '-')} · ${esc(clientOwnerLabel(c))} · ${esc(c.contactName||'')}<br>${esc(c.contactPhone||'无电话')} · ${esc(c.contactEmail||'无邮箱')}<br>登记：${esc(clientCreatedDay(c))}</span>
         </div>`).join('');
       return `<div class="dedup-group"><div class="batch-note"><strong>${groups[gi].type==='similar'?'名称相近 · 请核对':'信息匹配 · 请核对'}</strong><br>${groups[gi].reasons.map(esc).join(' · ')}</div>${rows}
-        ${currentUser?.role==='admin'?`<label>合并后保留<select data-no-combo data-dedup-keep>${g.map(c=>`<option value="${esc(c.id)}">${esc(c.company)} · ${esc(clientOwnerLabel(c))} · ${esc(c.contactEmail||c.contactPhone||c.id)}</option>`).join('')}</select></label><button type="button" class="btn-mini" data-dedup-merge="${gi}">合并本组至所选客户</button>`:''}
+        ${currentUser?.role==='admin'?`<label>合并后保留<select data-no-combo data-dedup-keep>${g.map(c=>`<option value="${esc(c.id)}">${esc(c.company)} · ${esc(clientCode(c)||"待发号")} · ${esc(clientOwnerLabel(c))} · ${esc(c.contactEmail||c.contactPhone||c.id)}</option>`).join('')}</select></label><button type="button" class="btn-mini" data-dedup-merge="${gi}">合并本组至所选客户</button>`:''}
         <button type="button" class="btn-mini btn-mini--danger" data-dedup-g="${gi}">移除本组勾选记录</button></div>`;
     }).join('');
   openModal('去重检查（共 ' + dups.length + ' 组）', html, { plain: true, noFooter: true });
   $('#modalForm').querySelectorAll('[data-dedup-merge]').forEach(b=>b.onclick=async()=>{
     const g=dups[Number(b.dataset.dedupMerge)],keepId=b.closest('.dedup-group').querySelector('[data-dedup-keep]').value,removeIds=g.filter(c=>c.id!==keepId).map(c=>c.id);
-    if(!confirm('合并本组 '+g.length+' 条客户？保留所选客户及其负责人，空白资料自动补齐，冲突资料写入备注，关联业务同步转移。此操作将移除其余客户记录。'))return;
+    if(!confirm('合并本组 '+g.length+' 条客户？保留所选客户及其负责人，原编号仍可查询，空白资料自动补齐，冲突资料写入备注，关联业务同步转移。此操作将移除其余客户记录。'))return;
     b.disabled=true;
     try{const r=await api('/api/clients/merge',{method:'POST',body:JSON.stringify({keepId,removeIds})});const data=await r.json();if(!r.ok)throw Error(data.error||'合并失败');closeModal();await loadAll();toast('客户已合并，关联信息已同步');}catch(e){toast(e.message);b.disabled=false;}
   });
@@ -2885,19 +3071,6 @@ function initClientFilters() {
   };
 }
 
-// 老客户缺 createdAt 时，用 updatedAt 兜底并回写，保证「创建日期」有值
-let _backfilledCreated = false;
-function backfillClientCreated() {
-  if (_backfilledCreated) return;
-  _backfilledCreated = true;
-  clients.forEach((c) => {
-    if (!c.createdAt) {
-      const v = c.updatedAt || Date.now();
-      try { api('/api/clients/' + c.id, { method: 'PUT', body: JSON.stringify({ createdAt: v }) }); } catch {}
-    }
-  });
-}
-
 (function () {
   const b = document.getElementById('clientBatchEdit');
   if (b) b.addEventListener('click', openClientBatchEdit);
@@ -3179,6 +3352,12 @@ function openClientModal(id, prefill, onSaved) {
   const ownerOpts = ['<option value="">— 未指定 —</option>',
     ...assignableUsers().map((u) => `<option value="${u.id}" ${u.id === ownerVal ? 'selected' : ''}>${esc(u.name || u.username)}</option>`)].join('');
   openModal(id ? '编辑客户' : '新增客户', `
+    <div class="field full ftw-code-field">${clientCodeInfo(id ? c : null,true)}</div>
+    ${id && c.codeDatePending ? `<div class="field full">
+      <label for="confirmClientDate">确认建档日期</label>
+      <input type="date" id="confirmClientDate" name="confirmedCreationDate" max="${CRMPrototype.today()}" aria-describedby="confirmClientDateHint">
+      <small class="muted" id="confirmClientDateHint">请核对实际建档日期。留空可暂缓发号，填写并保存后日期即固定。</small>
+    </div>` : ''}
     ${field('公司名 *', 'company', c.company, 'text', 'required')}
     ${countryField('国家', 'country', c.country)}
     ${field('联系人', 'contactName', c.contactName)}
@@ -3195,6 +3374,7 @@ function openClientModal(id, prefill, onSaved) {
   `);
   // 填国家时自动预选区号（仅在区号还空着时，不覆盖已选）
   const cf = $('#modalForm');
+  const previous = Object.fromEntries(new FormData(cf));
   const ctryEl = cf.querySelector('[name="country"]');
   const dialEl = cf.querySelector('[name="waDial"]');
   if (ctryEl && dialEl && window.waDialOf) {
@@ -3207,12 +3387,20 @@ function openClientModal(id, prefill, onSaved) {
   cf.onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target).entries());
+    // 确认日期或补国家时只更新改过的字段，避免把表单预选值写成原客户的等级和跟进计划。
+    const checkingCode = id && clientCodePending(c) && (fd.confirmedCreationDate || fd.country !== previous.country);
+    const changed = checkingCode ? new Set(Object.keys(fd).filter(k=>fd[k]!==previous[k])) : null;
     const ownerId = fd.owner || (currentUser ? currentUser.id : '');
     const ownerUser = allUsers.find((u) => u.id === ownerId);
     // 标签：逗号/顿号/空白 分隔成数组，去空去重
     const rawTags = String(fd.tags || '').split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean);
     fd.tags = [...new Set(rawTags)];
-    const body = { ...fd, owner: ownerId, ownerName: ownerUser ? (ownerUser.name || ownerUser.username) : (currentUser ? currentUser.name : ''), createdAt: id ? (c.createdAt || Date.now()) : Date.now() };
+    const body = { ...fd, owner: ownerId, ownerName: ownerUser ? (ownerUser.name || ownerUser.username) : (currentUser ? currentUser.name : '') };
+    if (changed) {
+      if (changed.has('owner')) changed.add('ownerName');
+      for (const key of Object.keys(body)) if (!changed.has(key)) delete body[key];
+    }
+    if (!id || !c.codeDatePending || !body.confirmedCreationDate) delete body.confirmedCreationDate;
     // 「阶段」不再由弹窗填写：始终交给 phaseOf(c) 自动推导（在途询盘 → 历史映射 → 有单成交），
     // 只在档案里显式存过 phase 时才保留原值（v20260911c 减负：客户弹窗字段 15 → 14）
     delete body.phase;
@@ -3220,22 +3408,29 @@ function openClientModal(id, prefill, onSaved) {
     const m = id ? 'PUT' : 'POST';
     const r = await api(url, { method: m, body: JSON.stringify(body) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); toast('保存失败：' + (j.error || ('HTTP ' + r.status))); return; }
-    // 同步关联询盘的跟进人
-    if (body.company && ownerId) {
+    const saved = await r.json();
+    // 只同步本客户的询盘，同名档案之间不能相互改派。
+    if (ownerId && (!id || c.owner !== ownerId) && body.owner) {
       try {
         const inqs = window.getAllInquiries ? window.getAllInquiries() : [];
-        const matched = inqs.filter((iq) => (iq.clientName || '').trim() === body.company.trim());
+        const lookup = FTWClientCode.index([...clients.filter(x=>x.id!==saved.id),saved]);
+        const matched = inqs.filter(iq => lookup(iq)?.id === saved.id);
         for (const iq of matched) {
           await api('/api/inquiries/' + iq.id, { method: 'PUT', body: JSON.stringify({ owner: ownerId, ownerName: body.ownerName }) });
         }
       } catch { /* 非关键操作 */ }
     }
     if (typeof onSaved === 'function') {
-      const savedClient = await r.json();
-      await onSaved(savedClient);
+      await onSaved(saved);
       return;
     }
-    toast('已保存'); closeModal(); loadAll();
+    const issued = !clientCode(c) && clientCode(saved);
+    toast(issued ? '已生成档案编号 ' + issued : '已保存');
+    closeModal();
+    try {
+      await loadAll();
+      if (id && currentClientId === id && $('#view-client-detail')?.classList.contains('active')) renderClientDetail();
+    } catch { toast('客户已保存，列表刷新失败，请重新打开客户资料'); }
   };
 }
 function notifyOrderNumberConflict(response, result) {
@@ -3287,7 +3482,13 @@ async function refreshAfterOrderSave(saved, actor) {
 
 function openOrderModal(id, prefill, {aiImport = false} = {}) {
   const o = (id && orders.find((x) => x.id === id)) || prefill || {};
-  const clientOpts = [...new Set(['', ...clients.map((c) => c.company), ...(o.clientName ? [o.clientName] : [])])];
+  // Same-name customers must stay separate. Unlinked orders retain their original name.
+  const originalClient = FTWClientCode.find(clients,o);
+  const clientOpts = aiImport ? '' : [
+    '<option value=""></option>',
+    !originalClient && o.clientName ? `<option selected value="${esc(o.clientName)}">${esc(o.clientName)}（未关联）</option>` : '',
+    ...clients.filter(c=>c.company).map(c=>`<option value="${esc(c.company)}" data-client-id="${esc(c.id)}"${originalClient===c?' selected':''}>${esc(c.company)}</option>`)
+  ].join('');
   const ownerVal = o.owner || currentUser?.id || '';
   const ownerOpts = ['<option value="">— 未指定 —</option>',
     ...assignableUsers().map((u) => `<option value="${u.id}" ${u.id === ownerVal ? 'selected' : ''}>${esc(u.name || u.username)}</option>`)].join('');
@@ -3298,10 +3499,10 @@ function openOrderModal(id, prefill, {aiImport = false} = {}) {
     ${field('订单号 *', 'orderNo', o.orderNo, 'text', 'required')}
     ${aiImport ? `<div class="field full"><label for="aiOrderClient">客户名称</label>
       <input id="aiOrderClient" name="clientName" value="${esc(o.clientName)}" autocomplete="off"
-        placeholder="搜索公司名、简称或保留原文" aria-describedby="aiOrderClientHint">
+        placeholder="搜索档案编号、公司名、简称或保留原文" aria-describedby="aiOrderClientHint">
       <div class="ai-order-client-matches" id="aiOrderClientMatches"></div>
       <p class="muted" id="aiOrderClientHint" role="status"></p></div>`
-      : selectField('客户', 'clientName', o.clientName || '', clientOpts)}
+      : `<div class="field"><label>客户</label><select name="clientName" aria-label="选择客户或搜索档案编号">${clientOpts}</select></div>`}
     <div id="orderClientPreview" class="field full client-preview hidden"></div>
     ${field('国家', 'country', o.country)}
     ${field('金额', 'amount', o.amount, 'number', 'step="0.01"')}
@@ -3341,10 +3542,9 @@ function openOrderModal(id, prefill, {aiImport = false} = {}) {
   const initialOrder = { ...o };
   const editableClient = form.querySelector('#aiOrderClient');
   let selectedClientId = null;
-  function exactOrderClient(name) {
-    const matches = clients.filter(c=>name && (c.company || '').trim() === name.trim());
-    if (name?.trim() === o.clientName?.trim() && o.clientId) return matches.find(c=>c.id === o.clientId) || null;
-    return matches.length === 1 ? matches[0] : null;
+  function chosenClient() {
+    const id = editableClient ? selectedClientId : clientSel.selectedOptions[0]?.dataset.clientId;
+    return id ? clients.find(c=>String(c.id)===String(id)) : null;
   }
   function fillFromClient(linked, suggestions = false) {
     if (!linked) { preview.classList.add('hidden'); preview.innerHTML = ''; return; }
@@ -3358,6 +3558,7 @@ function openOrderModal(id, prefill, {aiImport = false} = {}) {
     if (currencySel && !suggestions && !initialOrder.currency && clientCurrency && [...currencySel.options].some((x) => x.value === clientCurrency)) currencySel.value = clientCurrency;
     if (paymentEl && !suggestions && !initialOrder.paymentTerms && clientPayment) paymentEl.value = clientPayment;
     const lines = [];
+    if (clientCode(linked)) lines.push(clientCodeButton(clientCode(linked)));
     if (linked.contactName) lines.push(`<b>👤 ${esc(linked.contactName)}</b>`);
     if (linked.contactPhone) lines.push(`☎ ${esc(linked.contactPhone)}`);
     if (linked.contactEmail) lines.push(`✉ ${esc(linked.contactEmail)}`);
@@ -3369,14 +3570,15 @@ function openOrderModal(id, prefill, {aiImport = false} = {}) {
     preview.classList.toggle('hidden', !(lines.length || matched.length));
   }
   if (clientSel) {
-    clientSel.addEventListener('change', e => fillFromClient(exactOrderClient(e.target.value)));
-    if (o.clientName) fillFromClient(exactOrderClient(o.clientName));
+    clientSel.addEventListener('change', () => fillFromClient(chosenClient()));
+    if (originalClient) fillFromClient(originalClient);
   }
   if (editableClient) {
     const matchesHost = form.querySelector('#aiOrderClientMatches');
     const hint = form.querySelector('#aiOrderClientHint');
     function showClientMatches() {
-      const matches = window.ftwClientDedup.matchCandidates(editableClient.value, clients);
+      const codeHits = clients.filter(client=>FTWClientCode.matches(client,editableClient.value));
+      const matches = codeHits.length ? codeHits.map(client=>({client})) : window.ftwClientDedup.matchCandidates(editableClient.value, clients);
       const linked = selectedClientId ? clients.find(c=>c.id===selectedClientId) : null;
       matchesHost.replaceChildren();
       fillFromClient(linked,true);
@@ -3392,7 +3594,7 @@ function openOrderModal(id, prefill, {aiImport = false} = {}) {
         button.type = 'button';
         button.className = 'btn-ghost';
         const owner = allUsers.find(u=>u.id===client.owner);
-        button.textContent = [client.company,client.country,owner?.name||client.ownerName].filter(Boolean).join(' · ');
+        button.textContent = [clientCode(client),client.company,client.country,owner?.name||client.ownerName].filter(Boolean).join(' · ');
         button.onclick = () => {
           editableClient.value = client.company;
           selectedClientId = client.id;
@@ -3408,10 +3610,10 @@ function openOrderModal(id, prefill, {aiImport = false} = {}) {
       showClientMatches();
     });
     const initial = window.ftwClientDedup.matchCandidates(editableClient.value,clients).filter(candidate=>candidate.score===100);
-    if (initial.length===1) selectedClientId = initial[0].client.id;
+    if (originalClient) selectedClientId = originalClient.id;
+    else if (!o.clientId && initial.length===1) selectedClientId = initial[0].client.id;
     showClientMatches();
   }
-  const chosenClient = () => editableClient ? clients.find(c=>c.id===selectedClientId) : exactOrderClient(clientSel.value);
   const stageInput = form.elements.stage;
   let stageChosen = false, syncingStage = false;
   stageInput.addEventListener('change',()=>{ if (!syncingStage) stageChosen = true; });
@@ -3569,13 +3771,14 @@ function renderCommBlock(inq) {
 function openClientDetail(id) {
   const c = clients.find((x) => x.id === id);
   if (!c) return;
-  const myOrders = orders.filter((o) => o.clientId === c.id || (o.clientName || '') === (c.company || ''));
-  const myQuotes = (window.getAllQuotations ? window.getAllQuotations().filter((x) => x.clientId === c.id || (x.clientName || '') === (c.company || '')) : [])
+  const matchesCustomer = clientRecordMatcher(c);
+  const myOrders = orders.filter(matchesCustomer);
+  const myQuotes = (window.getAllQuotations ? window.getAllQuotations().filter(matchesCustomer) : [])
     .slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  const myInqs = (window.getAllInquiries ? window.getAllInquiries().filter((x) => x.clientId === c.id || (x.clientName || '') === (c.company || '')) : [])
+  const myInqs = (window.getAllInquiries ? window.getAllInquiries().filter(matchesCustomer) : [])
     .slice().sort((a, b) => (b.receivedAt || '').localeCompare(a.receivedAt || ''));
-  const myComms = (window.getAllComms ? window.getAllComms() : []).filter((x) => (x.clientName || '').trim().toLowerCase() === (c.company || '').trim().toLowerCase()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const myChats = (window.getAllChats ? window.getAllChats() : []).filter((x) => (x.clientName || '').trim().toLowerCase() === (c.company || '').trim().toLowerCase()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const myComms = (window.getAllComms ? window.getAllComms() : []).filter(matchesCustomer).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const myChats = (window.getAllChats ? window.getAllChats() : []).filter(matchesCustomer).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const qtTotalOf = (q) => (q.items || []).reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.unitPrice) || 0), 0);
   const timeline = [
     ...myInqs.map((x) => ({ date: x.receivedAt || '', type: '询盘', title: x.product || '新询盘', meta: x.status || '' })),
@@ -3602,13 +3805,14 @@ function openClientDetail(id) {
   const cumCNY = myDealOrders.reduce((s, o) => s + (orderCny(o) || 0), 0);
   const dealDates = myDealOrders.map((o) => o.orderDate || o.deliveryDate || (o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '')).filter(Boolean).sort();
   const lastDeal = dealDates.length ? dealDates[dealDates.length - 1] : '-';
-  const createdAtStr = (c.createdAt || c.updatedAt) ? new Date(c.createdAt || c.updatedAt).toISOString().slice(0, 10) : '-';
+  const createdAtStr = clientCreatedDay(c);
   const consAll = (window.getContactsByClient ? window.getContactsByClient(c.id) : []);
   const prim = consAll.find((x) => x.isPrimary) || consAll[0];
   const contactNameTitle = prim ? (prim.name + (prim.title ? ' · ' + prim.title : (prim.role ? ' · ' + prim.role : ''))) : (c.contactName ? c.contactName + ' · （未设职位）' : '-');
   openModal(c.company + ' · 客户详情', `
     <div class="cd-head">
       <div class="cd-name">${esc(c.company)}</div>
+      ${clientCodeInfo(c)}
       <div class="cd-sub">${esc(c.country || '未知国家')} · <span class="stage">${esc(gradeOf(c.stage))}</span></div>
       <div class="cd-actions">
         <button class="btn-primary btn-mini" type="button" id="cdNewInquiry">+ 新建询盘</button>
@@ -3733,8 +3937,16 @@ function openWaForClient(id) {
 function openClientDetailByName(name) {
   if (!name) return;
   const key = (name || '').trim().toLowerCase();
-  const c = clients.find((x) => (x.company || '').trim().toLowerCase() === key);
+  const c = clients.find(x=>FTWClientCode.exact(x,key)) || FTWClientCode.find(clients,{clientName:name});
   if (c) { openClientDetail(c.id); return; }
+  if (clients.some(x=>String(x.company||'').trim().toLowerCase()===key)) {
+    switchView('clients');
+    const search = $('#clientSearch');
+    search.value=name;
+    search.dispatchEvent(new Event('input',{bubbles:true}));
+    toast('有多位同名客户，请核对档案编号');
+    return;
+  }
   // 没有正式客户档案：按名字聚合询盘/订单并展示，可一键建档
   const myOrders = orders.filter((o) => (o.clientName || '').trim().toLowerCase() === key);
   const myInqs = (window.getInquiriesByClient ? window.getInquiriesByClient(name) : [])
@@ -3882,12 +4094,15 @@ async function enterApp() {
   try { await loadUsers(); } catch (e) { console.error('loadUsers', e); }
   try { renderUserBar(); } catch (e) { console.error('renderUserBar', e); }
   try { renderTimezones(); } catch (e) { console.error('renderTimezones', e); }
-  setInterval(tickTimezones, 1000);
+  clearInterval(window.ftwWorldClockTimer);
+  window.ftwWorldClockTimer=setInterval(()=>{
+    if(!document.hidden && document.getElementById('view-dashboard')?.classList.contains('active'))tickTimezones();
+  },1000);
   try { loadRates(); } catch (e) { console.error('loadRates', e); }
   setInterval(() => { try { loadRates(false); } catch (e) { console.error('loadRates', e); } }, 10 * 60 * 1000);
   // 先拉取服务端保存的界面偏好（列顺序 / 列设置），再加载数据，保证首屏就是用户的列顺序
   try { await loadUiPrefs(); } catch (e) { console.error('loadUiPrefs', e); }
-  loadAll().catch((e) => console.error('loadAll', e));
+  loadAll({inquiriesRequested:true}).catch((e) => console.error('loadAll', e));
   safe(window.refreshInquiries);
   safe(window.loadSales);
   safe(window.loadEmails);
@@ -3896,12 +4111,11 @@ async function enterApp() {
   safe(window.loadFinance);
   safe(window.loadComms);
   safe(window.loadChatLogs);
-  safe(window.loadQuotations);
   try { bindDashboardActions(); } catch (e) { console.error('bindDashboardActions', e); }
   try { initNavGroups(); } catch (e) { console.error('initNavGroups', e); }
   try { bindTopbar(); } catch (e) { console.error('bindTopbar', e); }
   // 按地址栏 hash 激活对应页面（支持刷新后停留在原页面 / 收藏直达）
-  // 不预设 dashLastReload：这样落在首页时会真的重新拉一次数据，而不是只重绘内存里的旧数据
+  // 登录时已并发拉取数据，首次激活首页不再发起第二轮请求。
   dashLastReload = 0;
   activateView(location.hash.replace(/^#\/?/, '') || 'dashboard', true);
 }
@@ -3914,9 +4128,9 @@ async function loadUsers() {
 function renderUserBar() {
   const el = $('#userBar');
   if (!el || !currentUser) return;
-  el.innerHTML = `<div class="ub-user">👤 ${esc(currentUser.name || currentUser.username)}</div>
+  el.innerHTML = `<div class="ub-user">${esc(currentUser.name || currentUser.username)}</div>
     <div class="ub-actions">
-      <button id="ubUsers" class="ub-btn" title="添加 / 管理业务员账号">👥 用户管理</button>
+      <button id="ubUsers" class="ub-btn" title="添加 / 管理业务员账号">用户管理</button>
       <button id="ubLogout" class="ub-btn" title="退出登录">退出</button>
     </div>`;
   $('#ubLogout').onclick = async () => {
@@ -4245,10 +4459,9 @@ function openUserMgmt(keepOpen) {
   const cellValue = (td, isDocNo) => {
     const t = (td ? td.textContent || '' : '').trim();
     if (!t || t === '-') return { type: 'empty', v: '' };
-    // 单号列：按尾部数字的后 6 位做数值比较，与列表默认排序一致
+    // 单号列：按统一单号规则（年份→流水号→子号）比较，与报价/订单页完全一致
     if (isDocNo) {
-      const k = docNoKey(t);
-      if (k !== null) return { type: 'num', v: k };
+      if (docNoParts(t)) return { type: 'docNo', v: t };
     }
     if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(t)) return { type: 'date', v: t.replace(/\//g, '-') };
     const num = parseFloat(t.replace(/[¥￥$,\s]/g, ''));
@@ -4260,6 +4473,7 @@ function openUserMgmt(keepOpen) {
     if (a.type === 'empty' && b.type === 'empty') return 0;
     if (a.type === 'empty') return 1; // 空值永远排最后
     if (b.type === 'empty') return -1;
+    if (a.type === 'docNo' && b.type === 'docNo') return compareDocNo(a.v, b.v, 1);
     if (a.type === 'num' && b.type === 'num') return a.v - b.v;
     if (a.type === 'date' && b.type === 'date') return a.v < b.v ? -1 : (a.v > b.v ? 1 : 0);
     if (a.type === 'text' && b.type === 'text') return a.v < b.v ? -1 : (a.v > b.v ? 1 : 0);
@@ -4273,8 +4487,8 @@ function openUserMgmt(keepOpen) {
     const rows = Array.from(tbody.rows).filter((r) => r.cells.length > 1 && !(r.cells[0].textContent || '').includes('暂无'));
     if (rows.length <= 1) return;
     const idx = Array.from(th.parentElement.children).indexOf(th);
-    // 表头含「单号」的列按单号规则比较（与列表默认排序保持一致）
-    const isDocNo = /单号/.test((th.textContent || '').trim());
+    // 表头含「单号/报价号/订单号」的列按统一单号规则比较
+    const isDocNo = /单号|报价号|订单号/.test((th.textContent || '').trim());
     // 清除本表所有列的排序状态
     table.querySelectorAll(SORTED_TH).forEach((x) => { delete x.dataset.sort; x.classList.remove('sort-asc', 'sort-desc'); });
     if (!dir) return;
@@ -4856,7 +5070,13 @@ function openUserMgmt(keepOpen) {
   }
   scanAll();
   let timer = null;
-  new MutationObserver(() => {
+  // Skip unrelated mutations (clocks, badges, dropdowns, etc.). Only tables
+  // that gain/lose rows or are mounted/unmounted need new column preferences.
+  new MutationObserver(records => {
+    const touchesTable = node => node.nodeType===1 &&
+      (node.matches('table.data-table') || node.querySelector('table.data-table'));
+    if (!records.some(r=>r.target.closest?.('table.data-table') ||
+      [...r.addedNodes,...r.removedNodes].some(touchesTable))) return;
     clearTimeout(timer);
     timer = setTimeout(scanAll, 120);
   }).observe(document.body, { childList: true, subtree: true });
@@ -4866,11 +5086,7 @@ function openUserMgmt(keepOpen) {
 
 // Order read-only view; editing and customer registration are explicit actions.
 function orderLinkedClient(o) {
-  const idHit = o.clientId && clients.find(c => String(c.id) === String(o.clientId));
-  if (idHit) return idHit;
-  const name = String(o.clientName || '').trim().toLowerCase();
-  const matches = name ? clients.filter(c => String(c.company || '').trim().toLowerCase() === name) : [];
-  return matches.length === 1 ? matches[0] : null;
+  return FTWClientCode.find(clients,o);
 }
 function openOrderDetail(id) {
   if(!orders.some(o=>String(o.id)===String(id)))return toast('订单已不存在，请刷新列表');

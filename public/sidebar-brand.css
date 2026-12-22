@@ -1,0 +1,61 @@
+/* Logo art uses its own ratio, independent of the square initials and themes. */
+html[data-scheme] body .app>.sidebar .brand.with-brand-art {
+  gap:10px;padding-inline:14px!important;
+}
+html[data-scheme] body .sidebar .brand #ftwBrandLogo.brand-art,
+#view-settings #sidebarBrandSettings .brand-mark.brand-art {
+  display:inline-flex;align-items:center;justify-content:center;
+  flex:0 1 auto;min-width:0;width:auto;max-width:108px;height:36px;
+  border-radius:0;background:none;box-shadow:none;padding:0;overflow:visible;
+}
+#ftwBrandLogo.brand-art img, #sidebarBrandSettings .brand-art img {
+  display:block;object-fit:contain;object-position:center;width:auto;height:36px;max-width:100%;border-radius:3px;
+}
+html[data-scheme] body .sidebar .brand #ftwBrandLogo.brand-art+div {flex:none;white-space:nowrap}
+@media(min-width:821px) and (max-width:1100px){
+  html[data-scheme] body .app>.sidebar .brand.with-brand-art{padding-inline:6px!important}
+  html[data-scheme] body .sidebar .brand #ftwBrandLogo.brand-art{max-width:60px}
+}
+@media(max-width:820px){
+  html[data-scheme] body .app>.sidebar .brand.with-brand-art{padding-right:44px!important}
+}
+#sidebarBrandSettings [hidden]{display:none!important}
+#sidebarBrandSettings .brand-editor{
+  display:flex;align-items:center;gap:14px 20px;flex-wrap:wrap;min-width:0;
+}
+#sidebarBrandSettings .brand-sample{
+  display:grid;place-items:center;flex:none;width:142px;height:68px;border-radius:10px;
+  background:var(--shell);box-shadow:inset 0 0 0 1px var(--hairline);
+}
+#sidebarBrandSettings .brand-mark{
+  display:grid;place-items:center;width:34px;height:34px;border-radius:10px;
+  background:var(--highlight);color:var(--frame);font:800 16px/1 var(--num);letter-spacing:-.5px;
+}
+#sidebarBrandSettings .brand-control{flex:1 1 300px;min-width:0}
+#sidebarBrandSettings .brand-actions,#sidebarBrandSettings .brand-commit,
+#sidebarBrandSettings .brand-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px}
+#sidebarBrandSettings .brand-actions{margin:0 0 5px}
+#sidebarBrandSettings .brand-commit{gap:8px;flex:none}
+#view-settings #sidebarBrandSettings .btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;cursor:pointer;
+  background:var(--paper);border:1px solid var(--rule);color:var(--text);
+  font-size:13px;font-weight:550;padding:0 14px;min-height:36px;border-radius:8px;
+}
+#view-settings #sidebarBrandSettings .btn:not(.btn-pri):hover{color:var(--accent-text);background:var(--hover)}
+#view-settings #sidebarBrandSettings .btn-pri{background:var(--action);border-color:var(--action);color:white}
+#view-settings #sidebarBrandSettings .btn-pri:hover{background:var(--action-deep)}
+#sidebarBrandSettings .brand-link{
+  display:inline-flex;align-items:center;padding:0;min-height:34px;cursor:pointer;
+  font:inherit;font-weight:550;font-size:13px;color:var(--accent-text);background:none;box-shadow:none;border:0;
+}
+#sidebarBrandSettings .brand-link:hover{text-decoration:underline;text-underline-offset:3px}
+#sidebarBrandSettings .brand-feedback{font-size:13px;line-height:1.6;color:var(--accent-text)}
+#sidebarBrandSettings .brand-feedback .brand-problem{color:var(--negative)}
+#sidebarBrandSettings button:disabled{opacity:.56;cursor:wait}
+@container preferences (max-width:730px){
+  #sidebarBrandSettings .brand-editor{gap:12px}
+  #sidebarBrandSettings .brand-sample{height:60px}
+  #sidebarBrandSettings .brand-actions{gap:5px 10px}
+  #sidebarBrandSettings .brand-commit{width:100%}
+  #sidebarBrandSettings .brand-commit .btn-pri{flex:1}
+}

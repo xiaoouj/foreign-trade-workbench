@@ -2,16 +2,7 @@
 // 依赖 app.js 的全局：LS, toast, esc, api, openModal, closeModal, switchView, loadAll,
 //   openUserMgmt, currentUser, $, $$；ai.js 的 openAiSettings（调用时检测）。
 
-// One supported interface. Migrate old browser preferences without touching business data.
-function applyTheme() {
-  const root = document.documentElement;
-  root.dataset.themeStyle = 'flow';
-  root.removeAttribute('data-theme');
-  root.classList.remove('dark');
-  ['vibe', 'apple', 't21', 'mc', 'nerv', 'fui'].forEach(key => delete root.dataset[key]);
-  try { LS.set('theme', {brand:'#17255a', mode:'light', style:'flow'}); LS.set('uiVersion', 5); } catch {}
-}
-applyTheme();
+// Appearance is initialized in the document head to avoid a flash of the wrong theme.
 
 // ================= 设置页 =================
 function renderSettings() {
@@ -19,58 +10,73 @@ function renderSettings() {
   if (!view || typeof currentUser === 'undefined' || !currentUser) return;
   const actor = currentUser.id;
   const canAddOrderCategory = ['admin', 'manager'].includes(currentUser.role);
+  const mark = path => `<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+  const arrow = mark('m9 6 6 6-6 6');
+  const manage = (id, title, info, action) => `
+    <button type="button" class="pref-link" id="${id}">
+      <span class="pref-label">${title}</span><span class="pref-info">${info}</span>
+      <span class="pref-action">${action}${arrow}</span>
+    </button>`;
   view.innerHTML = `
-    <div class="panel-head row"><h2>设置</h2></div>
-
-    <div class="card set-card">
-      <div class="card-head"><div class="card-title">界面外观</div></div>
-      <p class="muted">深蓝与亮黄 · 统一工作台和业务页面</p>
-    </div>
-
-    <div class="card set-card">
-      <div class="card-head"><div class="card-title">⚙ 功能设置</div></div>
-      <div class="set-links">
-        <button class="set-link" id="setAi">🤖 AI 助手接口<span class="muted">Ollama / OpenAI 兼容接口配置</span></button>
-        <button class="set-link" id="setUsers">👥 用户与权限<span class="muted">业务员账号管理</span></button>
-      </div>
-    </div>
-
-    <div class="card set-card">
-      <div class="card-head"><div class="card-title">订单大类</div></div>
-      <p class="muted">分类用于订单和报价录入，也用于订单分析。</p>
-      <div class="set-row" style="flex-wrap:wrap;gap:6px;padding:8px 0" id="orderCategoryTags" aria-label="现有订单大类"></div>
-      ${canAddOrderCategory ? `<form class="set-row" style="gap:8px" id="addOrderCategory">
-        <input id="newOrderCategory" aria-label="订单大类名称" placeholder="输入新大类名称" style="flex:1;min-width:0" required>
-        <button class="btn-primary" type="submit">新增大类</button>
-      </form>` : '<p class="muted">由管理员或经理维护。</p>'}
-      <div class="muted" id="orderCategoryStatus" role="status"></div>
-    </div>
-
-    <div class="card set-card">
-      <div class="card-head"><div class="card-title">📋 询盘来源</div></div>
-      <div class="set-row" style="flex-wrap:wrap;gap:6px;padding:8px 0" id="inqSrcTags"></div>
-      <div class="set-row" style="padding-top:4px;gap:8px">
-        <input id="inqSrcInput" placeholder="新增来源" style="flex:1;font-size:13px" />
-        <button class="btn-mini" id="inqSrcAdd">添加</button>
-        <button class="btn-save" id="inqSrcSave">保存</button>
-      </div>
-    </div>
-
-    <div class="card set-card">
-      <div class="card-head"><div class="card-title">📥 数据导入</div></div>
-      <div class="set-links">
-        <button class="set-link" id="setImpClients">👥 导入客户记录<span class="muted">文本粘贴 / txt / CSV / Excel</span></button>
-      </div>
-      <p class="muted" style="font-size:12px;margin-top:10px">支持直接粘贴从 Excel 复制的表格内容；列顺序见导入窗口说明。</p>
-    </div>
-
-    <div class="card set-card">
-      <div class="card-head"><div class="card-title">ℹ 关于</div></div>
-      <div class="muted" style="font-size:13px;line-height:1.8">
-        外贸人工作台 · 数据保存在 NAS 本地（内网）
-      </div>
+    <h2 class="pref-title">系统设置</h2>
+    <div class="pref-sheet">
+      <section class="pref-group" aria-labelledby="prefLooks" id="appearanceSettings">
+        <div class="pref-head">
+          <h3 id="prefLooks">${mark('M4 3.5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2ZM12 17.5V21m-4 0h8')}界面外观</h3>
+          <p>更改立即生效，仅保存在此浏览器。</p>
+          <button type="button" data-appearance-reset>恢复默认外观</button>
+        </div>
+        <div class="pref-fields"></div>
+      </section>
+      <section class="pref-group" id="sidebarBrandSettings" aria-labelledby="sidebarBrandHeading"></section>
+      <section class="pref-group" aria-labelledby="prefBusiness">
+        <div class="pref-head">
+          <h3 id="prefBusiness">${mark('m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4')}业务选项</h3>
+          <p>维护团队共用的分类与来源。</p>
+        </div>
+        <div class="pref-fields">
+          <div class="pref-row pref-business">
+            <div class="pref-label" id="prefOrders">订单大类</div>
+            <div class="pref-edit">
+              <div class="pref-tags" id="orderCategoryTags" aria-label="现有订单大类"></div>
+              <p class="pref-info">用于订单、报价录入和订单分析。</p>
+              ${canAddOrderCategory ? `<form class="pref-entry" id="addOrderCategory">
+                <input id="newOrderCategory" aria-label="订单大类名称" placeholder="输入新大类名称" required>
+                <button class="btn-primary" type="submit">新增大类</button>
+              </form>` : '<p class="pref-info pref-entry">由管理员或经理维护。</p>'}
+              <div class="pref-info" id="orderCategoryStatus" role="status"></div>
+            </div>
+          </div>
+          <div class="pref-row pref-business">
+            <div class="pref-label" id="prefSources">询盘来源</div>
+            <div class="pref-edit">
+              <div class="pref-tags" id="inqSrcTags" aria-label="现有询盘来源"></div>
+              <p class="pref-info">添加或移除来源后，点击保存生效。</p>
+              <div class="pref-entry">
+                <input id="inqSrcInput" aria-label="询盘来源名称" placeholder="输入新来源名称" />
+                <button class="btn-mini" type="button" id="inqSrcAdd">添加</button>
+                <button class="btn-save" type="button" id="inqSrcSave">保存</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="pref-group" aria-labelledby="prefManage">
+        <div class="pref-head">
+          <h3 id="prefManage">${mark('M12 2.5 21 6v5c0 5.3-4 8.8-9 11-5-2.2-9-5.7-9-11V6l9-3.5Zm-4 9.2 2.7 2.7L16 9')}系统管理</h3>
+          <p>管理账号、接口和客户数据。</p>
+        </div>
+        <div class="pref-fields pref-links">
+          ${manage('setUsers','用户与权限','管理团队成员的账号和角色','管理用户')}
+          ${manage('setAi','AI 助手接口','连接 Ollama 或兼容 OpenAI 的服务','配置接口')}
+          ${manage('setImpClients','导入客户记录','直接粘贴表格，或选择 TXT、CSV、Excel 文件','导入客户')}
+        </div>
+      </section>
+      <footer class="pref-about">${mark('M5 4h14l3 11v4a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-4L5 4Zm-3 11h20M6 17.5h.1m3 0h.1')}外贸人工作台 · 业务数据保存在内网 NAS</footer>
     </div>
   `;
+  window.FTWAppearance?.controls(view.querySelector('#appearanceSettings'));
+  window.FTWSidebarBrand.mount(view.querySelector('#sidebarBrandSettings'), canAddOrderCategory);
   $('#setAi').onclick = () => { if (typeof openAiSettings === 'function') openAiSettings(); };
   $('#setUsers').onclick = () => openUserMgmt();
   $('#setImpClients').onclick = () => openImportModal('clients');
@@ -120,7 +126,7 @@ function renderSettings() {
   let inqSources = [];
   const wrap = view.querySelector('#inqSrcTags');
   const refreshSrcTags = () => {
-    wrap.innerHTML = inqSources.map((s, i) => `<span class="attach-tag">${esc(s)} <button class="attach-del" data-si="${i}">&times;</button></span>`).join('');
+    wrap.innerHTML = inqSources.map((s, i) => `<span class="attach-tag">${esc(s)} <button class="attach-del" type="button" aria-label="移除 ${esc(s)}" data-si="${i}">&times;</button></span>`).join('');
     wrap.querySelectorAll('.attach-del').forEach((b) => b.addEventListener('click', () => {
       inqSources.splice(Number(b.dataset.si), 1);
       refreshSrcTags();
@@ -164,6 +170,8 @@ window.onViewActivated = (function (orig) {
     if (view === 'settings') renderSettings();
   };
 })(window.onViewActivated);
+// A fast session restore can activate a bookmarked view before this module loads.
+if (document.querySelector('#view-settings.active:empty')) renderSettings();
 
 // ================= 批量导入（客户 / 沟通记录） =================
 const IMPORT_SCHEMAS = {
@@ -253,7 +261,7 @@ function importBodyHtml(schema) {
     <div class="field full"><label>方式一：粘贴文本</label>
       <textarea id="impText" rows="7" placeholder="从 Excel / 记事本复制内容粘贴到这里"></textarea>
       <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;cursor:pointer">
-        <input type="checkbox" id="impAI" /> 🤖 用 AI 自动提取字段（需已配置 AI 接口）
+        <input type="checkbox" id="impAI" /> 用 AI 自动提取字段（需已配置 AI 接口）
       </label>
       <button id="impAIBtn" class="btn-mini" style="margin-top:6px;display:none" type="button">✨ AI 解析并填入</button>
     </div>
@@ -347,11 +355,11 @@ function wireImportBody(type, schema, root) {
 
 function openImportModal(type) {
   const schema = IMPORT_SCHEMAS[type];
-  openModal('📥 ' + schema.title, `<div id="impRoot">${importBodyHtml(schema)}</div>`, { plain: true, noFooter: true });
+  openModal('' + schema.title, `<div id="impRoot">${importBodyHtml(schema)}</div>`, { plain: true, noFooter: true });
   wireImportBody(type, schema, document.getElementById('impRoot'));
 }
 
-// 客户页 / 沟通页的「📥 导入」按钮入口（settings.js 在 app.js 之后加载，DOM 已就绪）
+// 客户页 / 沟通页的「导入」按钮入口（settings.js 在 app.js 之后加载，DOM 已就绪）
 (function bindImportEntries() {
   const ci = document.getElementById('clientImport');
   if (ci) ci.onclick = () => openImportModal('clients');

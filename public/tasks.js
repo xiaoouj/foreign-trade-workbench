@@ -75,13 +75,20 @@ window.renderTaskStats = renderTaskStats;
 
   // ---------- 数据范围 ----------
   const ownerLabel = (t) => t.ownerName || t.owner || '未分配';
+  let taskClient = () => null;
+  function indexTaskClients() {
+    const lookup = window.FTWClientCode?.index(typeof clients !== 'undefined' ? clients : []);
+    if (!lookup) return () => null;
+    const inquiries = new Map((window.getAllInquiries?.() || []).map(i => [i.id, i]));
+    return t => t.relatedKind === 'inquiry' ? lookup(inquiries.get(t.relatedId)) : lookup(t);
+  }
   function scoped() {
     const q = state.q.trim().toLowerCase();
     return tasks.filter((t) => {
       if (state.owner === 'mine') { if (currentUser && t.owner !== currentUser.id) return false; }
       else if (state.owner !== 'all' && (t.owner || '') !== state.owner) return false;
       if (state.type && t.type !== state.type) return false;
-      if (q && ![t.title, t.relatedName, t.notes, t.ownerName, t.type].join(' ').toLowerCase().includes(q)) return false;
+      if (q && ![t.title, t.relatedName, t.notes, t.ownerName, t.type].join(' ').toLowerCase().includes(q) && !window.FTWClientCode?.matches(taskClient(t), q)) return false;
       return true;
     });
   }
@@ -125,6 +132,7 @@ window.renderTaskStats = renderTaskStats;
 
   function cardHtml(t) {
     const done = t.status === '已完成', cancelled = t.status === '已取消';
+    const code = window.FTWClientCode?.label(taskClient(t));
     const pri = t.priority || '中';
     // 默认的「中优先级」「待办」类型不重复显示，只标出需要留意的标签。
     const labels = (pri !== '中' ? `<span class="lb pr-${PRI[pri] || 'md'}">${esc(pri)}优先级</span>` : '')
@@ -134,7 +142,7 @@ window.renderTaskStats = renderTaskStats;
       <button type="button" class="tk-chk" data-done="${esc(t.id)}" aria-pressed="${done}" aria-label="${done ? '恢复为待办' : '标记完成'}：${esc(t.title)}"${cancelled ? ' disabled' : ''}>${ic('check')}</button>
       ${labels ? `<div class="tk-labels">${labels}</div>` : ''}
       <h4>${esc(t.title)}</h4>
-      ${t.relatedName ? `<div class="tk-rel">${ic('link')}<span>${esc(t.relatedName)}</span></div>` : ''}
+      ${t.relatedName || code ? `<div class="tk-rel">${ic('link')}<span>${esc([t.relatedName, code].filter(Boolean).join(' · '))}</span></div>` : ''}
       <div class="tk-foot">${dueBadge(t)}${avatar(t)}</div>
     </article>`;
   }
@@ -229,6 +237,7 @@ window.renderTaskStats = renderTaskStats;
   function render() {
     if (state.dragging) { state.pending = true; return; }
     state.pending = false;
+    taskClient = indexTaskClients();
     const all = scoped();
     const open = all.filter(isOpen);
     const late = all.filter(isOverdue).length;
@@ -444,10 +453,11 @@ window.renderTaskStats = renderTaskStats;
   function relSelectHtml(t) {
     const relVal = (t.relatedKind && t.relatedId) ? t.relatedKind + ':' + t.relatedId : '';
     const inqs = (typeof window.getAllInquiries === 'function') ? window.getAllInquiries() : [];
-    const opt = (v, label) => `<option value="${esc(v)}" ${v === relVal ? 'selected' : ''}>${esc(label)}</option>`;
+    const clientFor = window.FTWClientCode?.index(clients);
+    const opt = (v, label, clientId) => `<option value="${esc(v)}" data-client-id="${esc(clientId || '')}" ${v === relVal ? 'selected' : ''}>${esc(label)}</option>`;
     let html = opt('', '— 不关联 —');
-    for (const c of clients) html += opt('client:' + c.id, '客户：' + (c.company || ''));
-    for (const i of inqs) html += opt('inquiry:' + i.id, '询盘：' + (i.clientName || ''));
+    for (const c of clients) html += opt('client:' + c.id, '客户：' + (c.company || ''), c.id);
+    for (const i of inqs) html += opt('inquiry:' + i.id, '询盘：' + (i.clientName || ''), clientFor?.(i)?.id || i.clientId);
     return `<div class="field full"><label>关联对象</label><select name="related">${html}</select></div>`;
   }
 

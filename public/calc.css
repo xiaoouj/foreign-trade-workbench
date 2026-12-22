@@ -16,9 +16,9 @@
 .calc-card-top p { margin: 4px 0 0; color: var(--ink-soft); font-size: 12px; }
 .calc-card-top .btn-mini { flex: 0 0 auto; }
 .calc-screen { padding: 16px 18px; margin-bottom: 12px; border-radius: 14px; background: #101827; color: #fff; }
-.calc-screen-label { display: flex; justify-content: space-between; gap: 8px; color: #aab8cf; font-size: 11px; }
+.calc-screen-label { display: flex; justify-content: space-between; gap: 8px; color: var(--night-quiet,#aab8cf); font-size: 11px; }
 #view-calc .calc-screen .calc-display { display: block; height: 62px; margin: 0; padding: 6px 0; background: transparent; border: 0; box-shadow: none; color: #fff; font-size: clamp(28px, 4vw, 38px); font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
-.calc-preview { min-height: 18px; color: #aab8cf; font-size: 12px; text-align: right; }
+.calc-preview { min-height: 18px; color: var(--night-quiet,#aab8cf); font-size: 12px; text-align: right; }
 #view-calc .calc-keys { gap: 8px; }
 #view-calc .ck { min-height: 58px; padding: 8px 0; border-radius: 10px; font-size: 20px; font-variant-numeric: tabular-nums; }
 #view-calc .ck.gray { color: var(--ink-soft); }

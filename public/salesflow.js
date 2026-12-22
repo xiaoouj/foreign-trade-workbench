@@ -85,9 +85,10 @@ async function loadAll() {
   showLoading();
   const [clients, orders, inquiries, sales, users] = await Promise.all([
     safeApi('/api/clients'), safeApi('/api/orders'), safeApi('/api/inquiries'),
-    safeApi('/api/sales'), safeApi('/api/users')
+    safeApi('/api/sales?scope=company'), safeApi('/api/users')
   ]);
   STATE.clients = clients || [];
+  STATE.clientFor = window.FTWClientCode?.index(STATE.clients);
   STATE.orders = orders || [];
   STATE.inquiries = inquiries || [];
   STATE.sales = sales || {};
@@ -111,14 +112,18 @@ function renderView(v) {
 
 function renderDashboard() {
   const c = STATE.clients, o = STATE.orders, i = STATE.inquiries, s = STATE.sales;
-  const monthNow = new Date().toISOString().slice(0, 7);
-  let teamMonth = 0;
-  Object.values(s).forEach((u) => { if (u && u.yearMonthly && u.yearMonthly[monthNow]) teamMonth += Number(u.yearMonthly[monthNow]); });
+  const now = new Date();
+  const months = Array.from({length:12}, (_,i) => {
+    const d = new Date(now.getFullYear(), now.getMonth()-11+i, 1);
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+  });
+  const monthNow = months.at(-1);
+  const teamMonth = s.actual?.monthly?.[monthNow]?.cny ?? 0;
   const kpis = [
     { label: '客户总数', val: c.length, ico: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>', sub: '已建档客户' },
-    { label: '进行中商机', val: o.length, ico: '<line x1="6" y1="3" x2="6" y2="15"/><circle cx="6" cy="18" r="3"/><line x1="18" y1="3" x2="18" y2="9"/><circle cx="18" cy="12" r="3"/><line x1="6" y1="15" x2="18" y2="12"/>', sub: '订单 / 商机' },
+    { label: '全部订单', val: o.length, ico: '<line x1="6" y1="3" x2="6" y2="15"/><circle cx="6" cy="18" r="3"/><line x1="18" y1="3" x2="18" y2="9"/><circle cx="18" cy="12" r="3"/><line x1="6" y1="15" x2="18" y2="12"/>', sub: '订单 / 商机' },
     { label: '线索总数', val: i.length, ico: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/>', sub: '询盘 / 线索' },
-    { label: '本月团队销售额', val: money(teamMonth), ico: '<line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>', sub: monthNow }
+    { label: '本月团队销售额', val: s.actual ? money(teamMonth) : '—', ico: '<line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>', sub: monthNow }
   ];
   const kpiHtml = kpis.map((k) => `
     <div class="card kpi">
@@ -127,14 +132,14 @@ function renderDashboard() {
       <div class="delta up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>${esc(k.sub)}</div>
     </div>`).join('');
 
-  const chart = buildTrendChart(s);
+  const chart = buildTrendChart(months,s.actual);
   const funnel = buildOrderFunnel(o);
 
   const recent = [...o].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 6);
   const recentHtml = recent.length ? `
     <table><thead><tr><th>客户 / 单号</th><th>状态</th><th>负责人</th><th>金额</th><th>币种</th></tr></thead><tbody>
     ${recent.map((r) => `
-      <tr><td><div class="cell-name"><div class="av-sm" style="background:${avatarColor(r.clientName)}">${initial(r.clientName)}</div><div>${esc(r.clientName)}<div class="cell-sub">${esc(r.orderNo || '')}</div></div></div></td>
+      <tr><td><div class="cell-name"><div class="av-sm" style="background:${avatarColor(r.clientName)}">${initial(r.clientName)}</div><div>${esc(r.clientName)}${archiveCode(STATE.clientFor?.(r))}<div class="cell-sub">${esc(r.orderNo || '')}</div></div></div></td>
       <td>${statusPill(r.status)}</td><td>${esc(r.ownerName || r.owner || '—')}</td>
       <td class="amount">${money(r.amount, r.currency)}</td><td class="muted">${esc(r.currency || 'CNY')}</td></tr>`).join('')}
     </tbody></table>` : emptyState('暂无订单数据');
@@ -143,11 +148,11 @@ function renderDashboard() {
     <div class="kpi-grid">${kpiHtml}</div>
     <div class="grid-2">
       <div class="card card-pad">
-        <div class="section-head"><h3>团队销售趋势</h3><span class="link" id="refreshBtn2" style="cursor:pointer">数据来自 sales.json</span></div>
+        <div class="section-head"><h3>团队销售趋势</h3><span class="link" id="refreshBtn2" style="cursor:pointer">刷新数据</span></div>
         ${chart}
       </div>
       <div class="card card-pad">
-        <div class="section-head"><h3>商机阶段分布</h3></div>
+        <div class="section-head"><h3>订单状态分布</h3></div>
         ${funnel}
       </div>
     </div>
@@ -158,57 +163,37 @@ function renderDashboard() {
   $('#content').querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', () => renderView(el.dataset.go)));
 }
 
-/* 销售趋势图（SVG 面积图，来自 sales.json 团队月度汇总） */
-function buildTrendChart(sales) {
-  const monthMap = {};
-  Object.values(sales || {}).forEach((u) => {
-    if (!u || !u.yearMonthly) return;
-    Object.entries(u.yearMonthly).forEach(([m, v]) => { monthMap[m] = (monthMap[m] || 0) + Number(v); });
-  });
-  const months = Object.keys(monthMap).sort();
-  if (months.length < 1) return emptyState('暂无销售数据');
-  const vals = months.map((m) => monthMap[m]);
-  const W = 560, H = 220, padL = 40, padR = 15, padT = 20, padB = 30;
-  const maxV = Math.max(...vals, 1);
-  const innerW = W - padL - padR, innerH = H - padT - padB;
-  const n = months.length;
-  const x = (i) => padL + (n === 1 ? innerW / 2 : (innerW * i) / (n - 1));
-  const y = (v) => padT + innerH - (v / maxV) * innerH;
-  const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
-  const area = `M${pts[0]} L${pts.join(' L')} L${x(n - 1).toFixed(1)},${padT + innerH} L${padL},${padT + innerH} Z`;
-  const labels = months.map((m, i) => `<text x="${x(i).toFixed(1)}" y="${H - 8}" font-size="10" fill="var(--text-3)" text-anchor="middle">${esc(m.slice(2))}</text>`).join('');
-  const lastX = x(n - 1), lastY = y(vals[n - 1]);
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="220" preserveAspectRatio="none">
-    <defs><linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="var(--brand-500)" stop-opacity=".28"/>
-      <stop offset="100%" stop-color="var(--brand-500)" stop-opacity="0"/></linearGradient></defs>
-    <line x1="${padL}" y1="${padT + innerH}" x2="${W - padR}" y2="${padT + innerH}" stroke="var(--border)" stroke-width="1"/>
-    <path d="${area}" fill="url(#gArea)"/>
-    <polyline fill="none" stroke="var(--brand-500)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${pts.join(' ')}"/>
-    <circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="5" fill="var(--brand-500)" stroke="var(--bg-surface)" stroke-width="2"/>
-    ${labels}
-  </svg>`;
+
+// Use the same company actuals as the performance dashboard. yearMonthly contains targets.
+function buildTrendChart(months, actual) {
+  if (!actual?.monthly) return emptyState('暂时无法读取团队销售额');
+  const data = months.map(k => ({k, value:actual.monthly[k]?.cny ?? 0}));
+  const pending = months.reduce((n,k)=>n+(actual.monthly[k]?.fxPendingCount || 0)+(actual.monthly[k]?.invalidCount || 0),0);
+  const chart = CrmViz.timeline(data,{type:'line',title:'团队销售趋势',series:'当月金额',money:true,showAvg:true});
+  return chart + (pending ? '<p class="vz-note">有 '+Number(pending)+' 笔订单待补金额或汇率，暂未计入</p>' : '');
 }
 
-/* 商机阶段漏斗（按订单 status 计数） */
+/* 订单状态分布 */
 function buildOrderFunnel(orders) {
   const cnt = {};
   orders.forEach((o) => { const k = o.status || '其他'; cnt[k] = (cnt[k] || 0) + 1; });
   const entries = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
   if (!entries.length) return emptyState('暂无商机');
-  const max = Math.max(...entries.map((e) => e[1]));
-  const colors = ['', 's2', 's3', 's4', 's5'];
-  return `<div class="funnel">${entries.map(([k, v], idx) => `
-    <div class="fn-row"><div class="fn-label">${esc(k)}</div>
-    <div class="fn-bar-wrap"><div class="fn-bar ${colors[idx % colors.length]}" style="width:${(v / max * 100).toFixed(0)}%">${v}</div></div></div>`).join('')}</div>`;
+
+  return CrmViz.distribution(entries.map(([status,count])=>({status,count})),'笔订单');
+}
+
+function archiveCode(client) {
+  const code = window.FTWClientCode?.label(client);
+  return code ? `<div class="cell-sub">${esc(code)}</div>` : '';
 }
 
 function renderLeads() {
   const q = STATE.search.toLowerCase();
   const list = STATE.inquiries.filter((x) =>
-    !q || [x.clientName, x.contactName, x.country, x.source, x.product, x.owner].join(' ').toLowerCase().includes(q));
+    !q || window.FTWClientCode?.matches(STATE.clientFor?.(x), q) || [x.clientName, x.contactName, x.country, x.source, x.product, x.owner].join(' ').toLowerCase().includes(q));
   const rows = list.length ? list.map((x) => `
-    <tr><td><div class="cell-name"><div class="av-sm" style="background:${avatarColor(x.clientName)}">${initial(x.clientName)}</div><div>${esc(x.clientName)}<div class="cell-sub">${esc(x.contactName || '')}</div></div></div></td>
+    <tr><td><div class="cell-name"><div class="av-sm" style="background:${avatarColor(x.clientName)}">${initial(x.clientName)}</div><div>${esc(x.clientName)}${archiveCode(STATE.clientFor?.(x))}<div class="cell-sub">${esc(x.contactName || '')}</div></div></div></td>
     <td>${esc(x.country || '—')}</td><td>${esc(x.source || '—')}</td><td>${esc(x.product || '—')}</td>
     <td>${statusPill(x.status)}</td><td class="amount">${money(x.expectedAmount, x.currency)}</td>
     <td>${esc(x.owner || '—')}</td><td class="muted">${esc(x.nextFollowAt || '—')}</td></tr>`).join('')
@@ -230,7 +215,7 @@ function renderLeads() {
 function renderPipeline() {
   const q = STATE.search.toLowerCase();
   const list = STATE.orders.filter((o) =>
-    !q || [o.clientName, o.orderNo, o.ownerName, o.notes].join(' ').toLowerCase().includes(q));
+    !q || window.FTWClientCode?.matches(STATE.clientFor?.(o), q) || [o.clientName, o.orderNo, o.ownerName, o.notes].join(' ').toLowerCase().includes(q));
   const groups = {};
   list.forEach((o) => { const k = o.status || '其他'; (groups[k] = groups[k] || []).push(o); });
   const order = ['已收款', '已发货', '已确认', '待确认', '草稿', '其他'];
@@ -240,7 +225,7 @@ function renderPipeline() {
     <div class="col">
       <div class="col-head"><div class="t"><span class="d" style="background:${colColors[k] || '#9aa4b8'}"></span>${esc(k)}</div><span class="n">${groups[k].length}</span></div>
       ${groups[k].map((o) => `
-        <div class="deal"><div class="co">${esc(o.clientName)}</div>
+        <div class="deal"><div class="co">${esc(o.clientName)}</div>${archiveCode(STATE.clientFor?.(o))}
           <div class="amt">${money(o.amount, o.currency)}</div>
           <div class="tags"><span class="tag">${esc(o.orderNo || '')}</span>${o.notes ? `<span class="tag">${esc(o.notes)}</span>` : ''}</div>
           <div class="meta"><div class="av-sm" style="background:${avatarColor(o.clientName)}">${initial(o.clientName)}</div><span class="cell-sub">${esc(o.ownerName || o.owner || '')}</span></div>
@@ -253,11 +238,11 @@ function renderPipeline() {
 function renderClients() {
   const q = STATE.search.toLowerCase();
   const list = STATE.clients.filter((c) =>
-    !q || [c.company, c.contactName, c.country, c.ownerName, c.stage].join(' ').toLowerCase().includes(q));
+    !q || window.FTWClientCode?.matches(c, q) || [c.company, c.contactName, c.country, c.ownerName, c.stage].join(' ').toLowerCase().includes(q));
   const cards = list.length ? list.map((c) => `
     <div class="card contact">
       <div class="av-lg" style="background:linear-gradient(135deg,${avatarColor(c.company)},#1742d6)">${initial(c.company)}</div>
-      <div class="nm">${esc(c.company)}</div>
+      <div class="nm">${esc(c.company)}</div>${archiveCode(c)}
       <div class="role">${esc(c.country || '')} · ${esc(c.contactName || '—')}</div>
       <div class="row"><span class="pill pill--neutral"><span class="d"></span>${esc(c.stage || '未知')}</span></div>
       <div class="row">${statusPill(c.ownerName ? '负责: ' + c.ownerName : '未分配')}</div>

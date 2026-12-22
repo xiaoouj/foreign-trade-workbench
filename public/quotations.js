@@ -18,7 +18,7 @@ let qtFilterStatus = '';
 const getAllQuotations = () => window.__crmQuoteDataOwner===currentUser?.id?quotations:[];
 window.getAllQuotations = getAllQuotations;
 
-async function loadQuotations() {
+async function loadQuotations({fromCore=false}={}) {
   const actor=currentUser?.id;
   window.crmSalesFeedback?.('quotes','pending');
   try {
@@ -34,7 +34,7 @@ async function loadQuotations() {
   } catch (e) { if(actor===currentUser?.id)window.crmSalesFeedback?.('quotes','error');console.error('loadQuotations', e); }
   if(actor!==currentUser?.id)return;
   renderQuotations();
-  window.dispatchEvent(new Event('ftw:quotationsChanged'));
+  window.dispatchEvent(new CustomEvent('ftw:quotationsChanged',{detail:{fromCore}}));
 }
 window.loadQuotations = loadQuotations;
 
@@ -88,7 +88,8 @@ function renderQuotations() {
   const currency=$('#qtCurrencyFilter'),oldCurrency=currency.value;
   currency.innerHTML='<option value="">全部币种</option>'+[...new Set(quotations.map(q=>q.currency||'USD'))].sort().map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');currency.value=oldCurrency;
   let list=quotations.slice().sort(byDocNo('quoteNo')).filter(q=>!qtFilterStatus||q.status===qtFilterStatus);
-  if(qtSearchQ)list=list.filter(q=>[q.quoteNo,q.clientName,q.projectName,q.contactName].some(v=>String(v||'').toLowerCase().includes(qtSearchQ)));
+  const clientFor=window.FTWClientCode?.index(clients);
+  if(qtSearchQ)list=list.filter(q=>window.FTWClientCode?.matches(clientFor(q),qtSearchQ)||[q.quoteNo,q.clientName,q.projectName,q.contactName].some(v=>String(v||'').toLowerCase().includes(qtSearchQ)));
   if(currency.value)list=list.filter(q=>(q.currency||'USD')===currency.value);
   const from=$('#qtDateFrom').value,to=$('#qtDateTo').value;
   if(from||to)list=list.filter(q=>{const day=q.createdAt?qtCreatedDate(q.createdAt):'';return day&&(!from||day>=from)&&(!to||day<=to);});
@@ -99,7 +100,7 @@ function renderQuotations() {
   const pageList=list.slice((qtPage-1)*qtPageSize,qtPage*qtPageSize);renderQtPagination(list.length,totalPages);
   if(!pageList.some(q=>q.id===qtSelectedId))qtSelectedId=pageList[0]?.id||null;
   if(!pageList.length){body.innerHTML='<tr><td colspan="10" class="empty">暂无符合条件的报价</td></tr>';$('#qtSelectedDetail').innerHTML='';return;}
-  body.innerHTML=pageList.map(q=>`<tr class="${q.id===qtSelectedId?'sales-selected':''}" data-select-quote="${esc(q.id)}"><td data-col="quoteNo"><button class="sales-link" data-qt-select="${esc(q.id)}">${esc(q.quoteNo||'未填写')}</button></td><td data-col="clientName">${esc(q.clientName||'未填写')}</td><td data-col="amount" class="sales-nowrap">${salesMoney(qtTotal(q.items),q.currency)}</td><td data-col="tradeTerms">${esc(q.tradeTerms||'—')}</td><td data-col="createdAt" class="sales-nowrap">${qtCreatedDate(q.createdAt)}</td><td data-col="status">${qtInlineStatus(q)}</td><td data-col="revision"><span class="sales-round">${Math.max(0,(Number(q.version)||1)-1)} 轮</span></td><td data-col="owner">${esc(q.ownerName||'—')}</td><td data-col="projectName">${esc(q.projectName||'—')}</td><td data-col="ops" class="sales-nowrap"><button class="sales-link" data-qt-edit="${esc(q.id)}">编辑</button><button class="sales-link" data-qt-doc="${esc(q.id)}">预览</button><button class="sales-link danger" data-qt-del="${esc(q.id)}">删除</button></td></tr>`).join('');
+  body.innerHTML=pageList.map(q=>`<tr class="${q.id===qtSelectedId?'sales-selected':''}" data-select-quote="${esc(q.id)}"><td data-col="quoteNo"><button class="sales-link" data-qt-select="${esc(q.id)}">${esc(q.quoteNo||'未填写')}</button></td><td data-col="clientName">${esc(q.clientName||'未填写')}<div class="muted">${esc(window.FTWClientCode?.label(clientFor(q))||'')}</div></td><td data-col="amount" class="sales-nowrap">${salesMoney(qtTotal(q.items),q.currency)}</td><td data-col="tradeTerms">${esc(q.tradeTerms||'—')}</td><td data-col="createdAt" class="sales-nowrap">${qtCreatedDate(q.createdAt)}</td><td data-col="status">${qtInlineStatus(q)}</td><td data-col="revision"><span class="sales-round">${Math.max(0,(Number(q.version)||1)-1)} 轮</span></td><td data-col="owner">${esc(q.ownerName||'—')}</td><td data-col="projectName">${esc(q.projectName||'—')}</td><td data-col="ops" class="sales-nowrap"><button class="sales-link" data-qt-edit="${esc(q.id)}">编辑</button><button class="sales-link" data-qt-doc="${esc(q.id)}">预览</button><button class="sales-link danger" data-qt-del="${esc(q.id)}">删除</button></td></tr>`).join('');
   body.querySelectorAll('[data-select-quote]').forEach(row=>row.onclick=e=>{if(e.target.closest('[data-qt-edit],[data-qt-doc],[data-qt-del],[data-qt-status-edit]'))return;qtSelectedId=row.dataset.selectQuote;renderQuotations();});
   body.querySelectorAll('[data-qt-edit]').forEach(b=>b.onclick=()=>openQuoteModal(b.dataset.qtEdit));
   body.querySelectorAll('[data-qt-doc]').forEach(b=>b.onclick=()=>openQuoteDoc(b.dataset.qtDoc));
@@ -158,8 +159,8 @@ function openQuoteModal(id, prefill) {
   let importedVersion=false;
   if(!editId&&prefill?.quoteNo){const matches=qtSameNumberMatches(prefill.quoteNo,prefill);if(matches.length===1){const existing=matches[0],incoming=Object.fromEntries(Object.entries(prefill).filter(([,value])=>value!=null&&value!==''));editId=existing.id;q={...existing,...incoming,quoteNo:existing.quoteNo,owner:existing.owner,ownerName:existing.ownerName,status:prefill.status||existing.status,inquiryId:existing.inquiryId,orderId:existing.orderId,version:existing.version};importedVersion=true;}}
   const companyKey = value => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-  const knownClient = clients.find(c => c.id === q.clientId && companyKey(c.company) === companyKey(q.clientName)) || clients.find(c => companyKey(c.company) === companyKey(q.clientName));
-  const clientOpts = ['<option value="">— 选择客户 —</option>', ...(q.clientName && !knownClient ? [`<option value="${esc(q.clientName)}" selected>${esc(q.clientName)}（未建档）</option>`] : []), ...clients.map((c) => `<option value="${esc(c.company)}" ${c.id === knownClient?.id ? 'selected' : ''}>${esc(c.company)}</option>`)].join('');
+  const knownClient = window.FTWClientCode ? window.FTWClientCode.find(clients, q) : clients.find(c => c.id === q.clientId && companyKey(c.company) === companyKey(q.clientName)) || clients.find(c => companyKey(c.company) === companyKey(q.clientName));
+  const clientOpts = ['<option value="">— 选择客户 —</option>', ...(q.clientName && !knownClient ? [`<option value="${esc(q.clientName)}" selected>${esc(q.clientName)}（未建档）</option>`] : []), ...clients.map((c) => `<option value="${esc(c.company)}" data-client-id="${esc(c.id)}" ${c.id === knownClient?.id ? 'selected' : ''}>${esc(c.company)}</option>`)].join('');
   const curOpts = CURRENCIES.map((c) => `<option ${c === (q.currency || 'USD') ? 'selected' : ''}>${c}</option>`).join('');
   const statusOpts = QT_STATUSES.filter(s=>s!=='已转订单'||q.status==='已转订单').map((s) => `<option ${s==='已转订单'?'disabled':''} ${s === (q.status || '草稿') ? 'selected' : ''}>${s}</option>`).join('');
   const users = window.assignableUsers();
@@ -211,14 +212,20 @@ function openQuoteModal(id, prefill) {
   const form = $('#modalForm');
   let statusTouched=false;
   form.querySelector('[name=status]').addEventListener('change',()=>{statusTouched=true;});
-  const versionHint=()=>{if(editId)return;const customer={clientName:form.elements.clientName.value,clientId:clients.find(c=>c.company===form.elements.clientName.value)?.id},matches=qtSameNumberMatches(form.elements.quoteNo.value,customer);$('#qtVersionHint').textContent=matches.length===1?'同编号报价已存在，保存将更新原报价，不会新增记录。':matches.length>1?'同编号存在多份记录，需要先核对合并。':'';};
+  const versionHint=()=>{if(editId)return;const customer={clientName:form.elements.clientName.value,clientId:linkedForName(form.elements.clientName.value)?.id},matches=qtSameNumberMatches(form.elements.quoteNo.value,customer);$('#qtVersionHint').textContent=matches.length===1?'同编号报价已存在，保存将更新原报价，不会新增记录。':matches.length>1?'同编号存在多份记录，需要先核对合并。':'';};
   form.elements.quoteNo.addEventListener('input',versionHint);form.elements.clientName.addEventListener('change',versionHint);
   const clientSel = form.querySelector('select[name="clientName"]');
   const normCompany = companyKey;
   let archivedClient = null, creatingClient = false;
   const archiveButton = form.querySelector('#qtCreateClient');
   const archiveStatus = form.querySelector('#qtClientArchiveStatus');
-  const linkedForName = name => (archivedClient && normCompany(archivedClient.company) === normCompany(name) ? archivedClient : clients.find(c => normCompany(c.company) === normCompany(name)));
+  const linkedForName = name => {
+    const id = clientSel.selectedOptions?.[0]?.dataset.clientId;
+    if (id) return clients.find(c => String(c.id) === id);
+    if (archivedClient && normCompany(archivedClient.company) === normCompany(name)) return archivedClient;
+    if (window.FTWClientCode) return window.FTWClientCode.find(clients, { clientName:name, clientId:name===q.clientName ? q.clientId : null });
+    return clients.find(c => normCompany(c.company) === normCompany(name));
+  };
   const syncArchiveAction = () => {
     const name = clientSel.value, linked = linkedForName(name);
     archiveButton.hidden = !name || !!linked;
@@ -250,7 +257,7 @@ function openQuoteModal(id, prefill) {
       if (clientSel.value === name) {
         let option = [...clientSel.options].find(o => o.value === name);
         if (!option) { option = document.createElement('option'); clientSel.append(option); }
-        option.value = client.company; option.textContent = client.company; clientSel.value = client.company;
+        option.value = client.company; option.textContent = client.company; option.dataset.clientId = client.id; clientSel.selectedIndex = option.index;
         clientSel.dispatchEvent(new Event('change', { bubbles: true }));
       }
       syncArchiveAction();

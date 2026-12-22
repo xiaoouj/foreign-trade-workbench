@@ -75,14 +75,16 @@ function renderSalesOrder(){
   const o=orders.find(x=>String(x.id)===String(salesOrderId()));
   if(!o){host.innerHTML='<div class="sales-empty">订单不存在或尚未加载。<button class="btn-ghost" onclick="switchView(\'orders\')">返回订单列表</button></div>';return;}
   const client=orderLinkedClient(o),progress=o.productionProgress,deposit=FTWOrderWorkflow.deposit(o),paid=FTWOrderWorkflow.payment(o).paidPercent;
+  const code = window.FTWClientCode?.label(client);
+  const archive = code ? ' · ' + (typeof clientCodeButton === 'function' ? clientCodeButton(code) : esc(code)) : '';
   const stage=FTWOrderWorkflow.stage(o),cancelled=FTWOrderWorkflow.isCancelled(o);
   const cursor=['待确认','待收预付款','生产中','待收尾款','待发货','已发货','已完成'].indexOf(stage);
   const stages=[['订单确认',cursor>0,cancelled?'已取消':stage==='待确认'?'待确认':'已确认'],['收预付款',cursor>1,deposit.amount==null?'预付款未约定':deposit.percent==null?'约定 '+o.currency+' '+deposit.amount:`约定 ${deposit.percent}%`],['生产',cursor>2,progress==null?'进度未登记':`${progress}%`],['收尾款',cursor>3,paid==null?'实际付款未登记':`实际已付 ${paid}%`],['发货',cursor>4,stage==='待发货'?'待发货':cursor>4?'已发货':'未发货'],['完成',cursor>5,stage==='已完成'?'已完成':'待完成']];
   const next=cancelled?-1:stages.findIndex(s=>!s[1]);
   const shipmentList=typeof shipments!=='undefined'?shipments.filter(s=>s.orderId===o.id||(o.orderNo&&s.orderNo===o.orderNo)):[];
-  const shipmentHtml=shipmentList.length?shipmentList.map(s=>`<div class="sales-shipment"><strong>${esc(s.shipmentNo||'出货记录')}</strong><span>${esc(s.status||'待发货')} · ${esc(s.carrier||'承运人未填')}</span><span>目的地：${esc(s.destination||'未填')} · 预计到达：${esc(s.eta||'未填')}</span></div>`).join(''):'<p class="muted">尚未关联出货记录</p>';
+  const shipmentHtml=shipmentList.length?shipmentList.map(s=>`<div class="sales-shipment">${window.freightUI?.button(s,o)||""}<strong>${esc(s.shipmentNo||'出货记录')}</strong><span>${esc(s.status||'待发货')} · ${esc(s.carrier||'承运人未填')}</span><span>目的地：${esc(s.destination||'未填')} · 预计到达：${esc(s.eta||'未填')}</span></div>`).join(''):'<p class="muted">尚未关联出货记录</p>';
   host.innerHTML=`<div class="sales-page-heading"><div><button class="sales-back" id="salesOrderBack">← 返回订单列表</button><h2>订单详情与交付</h2><p>生产进度与付款计划集中管理</p></div><button class="btn-primary" id="salesOrderEdit">编辑订单</button></div>
-    <section class="sales-order-hero"><div class="sales-order-title"><div><h2>${esc(o.orderNo||'未填写单号')} <span class="status-tag">${esc(o.status||'待确认')}</span></h2><p><button class="sales-link" id="salesOrderClient">${esc(o.clientName||'未关联客户')}</button> · ${esc(client?.contactEmail||'邮箱未填')} · 下单日期 ${esc(o.orderDate||'未填')}</p></div><div class="sales-order-total"><span>订单金额</span><strong>${salesMoney(o.amount,o.currency)}</strong><button class="btn-primary" data-order-doc="pi">生成 PI</button></div></div>
+    <section class="sales-order-hero"><div class="sales-order-title"><div><h2>${esc(o.orderNo||'未填写单号')} <span class="status-tag">${esc(o.status||'待确认')}</span></h2><p><button class="sales-link" id="salesOrderClient">${esc(o.clientName||'未关联客户')}</button>${archive} · ${esc(client?.contactEmail||'邮箱未填')} · 下单日期 ${esc(o.orderDate||'未填')}</p></div><div class="sales-order-total"><span>订单金额</span><strong>${salesMoney(o.amount,o.currency)}</strong><button class="btn-primary" data-order-doc="pi">生成 PI</button></div></div>
     ${o.status==='已取消'?'<p class="sales-warning">此订单已取消。下方保留已登记的生产与付款信息。</p>':''}
     <ol class="sales-milestones">${stages.map(([label,done,sub],i)=>`<li class="${!cancelled&&done?'done':i===next?'current':''}"><span>${!cancelled&&done?'✓':i+1}</span><b>${label}</b><small>${esc(sub)}</small></li>`).join('')}</ol>
     <div class="sales-tabs" role="group" aria-label="订单详情内容">${[['overview','订单概览'],['items','产品明细'],['payment','收付款'],['shipments','出货记录'],['documents','相关单证']].map(([tab,label])=>`<button data-sales-order-tab="${tab}" class="${salesOrderTab===tab?'active':''}" aria-pressed="${salesOrderTab===tab}">${label}</button>`).join('')}</div></section>
@@ -97,7 +99,7 @@ function renderSalesOrder(){
   $('#salesOrderClient').onclick=()=>client?viewClientDetail(client.id):registerOrderClient(o.id);
   host.querySelectorAll('[data-sales-order-tab]').forEach(b=>b.onclick=()=>{salesOrderTab=b.dataset.salesOrderTab;renderSalesOrder();});
   $('#salesProgressEdit').onclick=()=>openSalesProgress(o,'production');$('#salesPaymentEdit').onclick=()=>openSalesProgress(o,'payment');
-  $('#salesShipmentAdd').onclick=()=>openShipmentModal(null,{orderNo:o.orderNo,clientName:o.clientName});
+  $('#salesShipmentAdd').onclick=()=>openShipmentModal(null,{orderNo:o.orderNo,clientName:o.clientName,clientId:o.clientId});
   host.querySelectorAll('[data-order-doc]').forEach(b=>b.onclick=()=>loadOrderSalesDoc(o,b.dataset.orderDoc));
 }
 function openSalesProgress(o,mode){

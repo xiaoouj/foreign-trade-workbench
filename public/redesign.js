@@ -6,8 +6,8 @@
   trigger.id = 'flowSearchOpen';
   trigger.type = 'button';
   trigger.className = 'tb-search flow-search-open';
-  trigger.setAttribute('aria-label', '搜索客户、询盘、订单和报价');
-  trigger.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span>搜索客户 / 询盘 / 订单…</span><kbd>⌘ K</kbd>';
+  trigger.setAttribute('aria-label', '搜索档案编号、客户、询盘、订单和报价');
+  trigger.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span>搜档案编号、客户、单据…</span><kbd>⌘ K</kbd>';
   const palette = document.createElement('dialog');
   palette.className = 'flow-search-dialog';
   palette.setAttribute('aria-label', '全局搜索');
@@ -16,21 +16,27 @@
   headerSearch.replaceWith(trigger);
   document.body.append(palette);
   const results = palette.querySelector('.flow-search-results');
-  input.setAttribute('aria-label', '搜索客户、询盘、订单和报价');
+  input.setAttribute('aria-label', '搜索档案编号、客户、询盘、订单和报价');
   let choices = [], selected = 0;
   function closeSearch() { palette.close(); trigger.focus(); }
   function paintSearch() {
     const query = input.value.trim().toLocaleLowerCase();
-    choices = [
+    const lookup = window.FTWClientCode?.index(clients);
+    const found = [
       {kind:'新建', label:'登记询盘', run:()=>window.openInqModal?.()},
       {kind:'新建', label:'新增客户', run:()=>openClientModal()},
       {kind:'新建', label:'新建报价', run:()=>openQuoteModal()},
       {kind:'新建', label:'新建任务', run:()=>window.openTaskModal?.()},
-      ...clients.map(client=>({kind:'客户', label:client.company||'未命名客户', keywords:[client.contactName,client.country,client.contactEmail],run:()=>viewClientDetail(client.id)})),
-      ...(window.getAllInquiries?.()||[]).map(inquiry=>({kind:'询盘',label:[inquiry.clientName,inquiry.product].filter(Boolean).join(' · '),keywords:[inquiry.country,inquiry.contactName],run:()=>window.openInqModal?.(inquiry.id)})),
-      ...orders.map(order=>({kind:'订单',label:[order.orderNo,order.clientName].filter(Boolean).join(' · '),run:()=>openOrderDetail(order.id)})),
-      ...(window.getAllQuotations?.()||[]).map(quote=>({kind:'报价',label:[quote.quoteNo,quote.clientName].filter(Boolean).join(' · '),run:()=>openQuoteModal(quote.id)}))
-    ].filter(choice=>!query||[choice.label,...(choice.keywords||[])].join(' ').toLocaleLowerCase().includes(query)).slice(0,16);
+      ...clients.map(client=>({kind:'客户', client, label:[client.company||'未命名客户',client.clientCode].filter(Boolean).join(' · '), keywords:[client.contactName,client.country,client.contactEmail],run:()=>viewClientDetail(client.id)})),
+      ...(window.getAllInquiries?.()||[]).map(inquiry=>({kind:'询盘',client:lookup?.(inquiry),label:[inquiry.clientName,inquiry.product].filter(Boolean).join(' · '),keywords:[inquiry.country,inquiry.contactName],run:()=>window.openInqModal?.(inquiry.id)})),
+      ...orders.map(order=>({kind:'订单',client:lookup?.(order),label:[order.orderNo,order.clientName].filter(Boolean).join(' · '),run:()=>openOrderDetail(order.id)})),
+      ...(window.getAllQuotations?.()||[]).map(quote=>({kind:'报价',client:lookup?.(quote),label:[quote.quoteNo,quote.clientName].filter(Boolean).join(' · '),run:()=>openQuoteModal(quote.id)}))
+    ].filter(choice=>!query||[choice.label,...(choice.keywords||[])].join(' ').toLocaleLowerCase().includes(query)||window.FTWClientCode?.matches(choice.client,query));
+    // A long inquiry history must not hide all orders and quotations for a code.
+    if (found.some(x=>x.kind==='客户' && window.FTWClientCode?.exact(x.client,query))) {
+      const first = [...new Set(found.map(x=>x.kind))].map(kind=>found.find(x=>x.kind===kind));
+      choices = [...first, ...found.filter(x=>!first.includes(x))].slice(0,16);
+    } else choices = found.slice(0,16);
     selected = Math.min(selected, Math.max(0,choices.length-1));
     results.innerHTML = choices.length ? choices.map((choice,index)=>`<button type="button" role="option" aria-selected="${index===selected}" data-search-index="${index}"><small>${esc(choice.kind)}</small><span>${esc(choice.label)}</span></button>`).join('') : '<div class="empty">没有找到匹配记录</div>';
     results.querySelectorAll('[data-search-index]').forEach(button=>button.onclick=()=>activate(Number(button.dataset.searchIndex)));

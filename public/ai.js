@@ -184,6 +184,7 @@ async function extractInquiry(text) {
   const sys = `你是一名资深外贸业务员助理。用户会粘贴询盘邮件、聊天记录或询盘内容。请提取结构化信息并以 JSON 返回，字段仅限：
 ${INQ_SCHEMA_FIELDS.map((f) => '- ' + f).join('\n')}
 要求：
+- clientName 仅填写客户公司名，不拼接内部客户编号或旧号。
 - receivedAt/lastFollowAt/nextFollowAt 用 YYYY-MM-DD 格式，没有就填空字符串。
 - expectedAmount 是数字（预估订单金额），没有就为空字符串；currency 默认 "USD"。
 - source 从 ${JSON.stringify(INQ_SOURCE_SET)} 中选；选不出填 "其他"。
@@ -521,7 +522,7 @@ async function extractOrder(text, requestOptions = {}, isPdf = false) {
 ${ORDER_SCHEMA_FIELDS.map((f) => '- ' + f).join('\n')}
 要求：
 - orderNo：订单号 / 合同号 / PI 编号；没有则填空字符串。
-- clientName：客户公司名（尽量干净，去掉国家前缀如"泰国"）；没有则填空，不编造客户名称。
+- clientName：客户公司名（尽量干净，去掉国家前缀如"泰国"）；没有则填空，不编造客户名称，不拼接内部客户编号或旧号。
 - country：客户所在国家，用中文（如 德国、美国）；不知道则填空。
 - amount：订单金额，纯数字（去掉货币符号和千分位逗号）；没有则填 null，订单列有附加费用时取含费用的最终合计。不能把单价、产品小计、定金或尾款当订单总金额。
 - currency：从 ${JSON.stringify(ORDER_CURRENCY_SET)} 中选，没有明确币种就填空字符串。
@@ -707,6 +708,54 @@ const AGENT_ACTIONS = {
     doneMsg: (p) => `✅ 询盘状态已更新为「${esc(p.status)}」<a href="#" data-ai-go="enquiry">查看询盘</a>`,
     refresh: 'enquiry',
   },
+  update_quotation_status: {
+    title: '更新报价状态', icon: '📄',
+    fields: [
+      { k: 'quotationId', label: '报价ID', req: true },
+      { k: 'quoteNo', label: '报价单号' },
+      { k: 'status', label: '新状态（草稿/已发送/客户确认/客户拒绝/已过期）', req: true },
+      { k: 'baseVersion', label: '当前版本号', req: true },
+    ],
+    exec: (p) => api('/api/quotations/' + encodeURIComponent(p.quotationId), {
+      method: 'PUT', headers: { 'X-AI-Action': 'update_quotation_status' },
+      body: JSON.stringify({ status: p.status, baseVersion: Number(p.baseVersion) || 1 }),
+    }),
+    doneMsg: (p) => `✅ 报价${p.quoteNo ? '「' + esc(p.quoteNo) + '」' : ''}状态已更新为「${esc(p.status)}」<a href="#" data-ai-go="quotations">查看报价管理</a>`,
+    refresh: 'quotations',
+  },
+  update_order_progress: {
+    title: '更新订单进度', icon: '🏭',
+    fields: [
+      { k: 'orderId', label: '订单ID', req: true },
+      { k: 'orderNo', label: '订单号' },
+      { k: 'productionProgress', label: '生产进度（0-100）' },
+      { k: 'notes', label: '备注', wide: true },
+    ],
+    exec: (p) => {
+      const payload = {};
+      if (p.productionProgress !== '' && p.productionProgress != null) payload.productionProgress = Number(p.productionProgress);
+      if (p.notes) payload.notes = p.notes;
+      return api('/api/orders/' + encodeURIComponent(p.orderId), {
+        method: 'PUT', headers: { 'X-AI-Action': 'update_order_progress' },
+        body: JSON.stringify(payload),
+      });
+    },
+    doneMsg: (p) => `✅ 订单${p.orderNo ? '「' + esc(p.orderNo) + '」' : ''}已更新 <a href="#" data-ai-go="orders">查看订单</a>`,
+    refresh: 'orders',
+  },
+  complete_task: {
+    title: '完成任务', icon: '✅',
+    fields: [
+      { k: 'taskId', label: '任务ID', req: true },
+      { k: 'title', label: '任务名称', wide: true },
+    ],
+    exec: (p) => api('/api/tasks/' + encodeURIComponent(p.taskId), {
+      method: 'PUT', headers: { 'X-AI-Action': 'complete_task' },
+      body: JSON.stringify({ status: '已完成' }),
+    }),
+    doneMsg: (p) => `✅ 任务${p.title ? '「' + esc(p.title) + '」' : ''}已标记完成 <a href="#" data-ai-go="tasks">查看任务</a>`,
+    refresh: 'tasks',
+  },
 };
 
 // ActionCard 渲染：字段全部可编辑，确认后才落库
@@ -732,17 +781,19 @@ function agentQueryCardHtml(q) {
   const r = q.result;
   if (r.error) return `<div class="ag-qcard ag-qcard--err">⚠️ ${esc(r.error)}</div>`;
 
+  const code = (record) => record.clientCode ? ' · ' + esc(record.clientCode) : '';
+
   if (q.tool === 'query_clients') {
     const rows = (r.items || []).map((c) =>
       `<div class="ag-qrow" data-ag-c="${esc(c.id)}" title="点击查看客户360°">` +
-      `<b>${esc(c.company || '未命名')}</b><span class="sub">${esc([c.country, c.stage, c.contactName].filter(Boolean).join(' · ') || '—')}${c.nextFollowUp ? ' · 下次跟进 ' + esc(c.nextFollowUp) : ''}</span></div>`).join('');
+      `<b>${esc(c.company || '未命名')}${code(c)}</b><span class="sub">${esc([c.country, c.stage, c.contactName].filter(Boolean).join(' · ') || '—')}${c.nextFollowUp ? ' · 下次跟进 ' + esc(c.nextFollowUp) : ''}</span></div>`).join('');
     return `<div class="ag-qcard"><div class="ag-qtitle">客户匹配 ${r.total} 家（显示前 ${(r.items || []).length} 家，点击行查看详情）</div>${rows || '<div class="muted">无匹配客户</div>'}</div>`;
   }
 
   if (q.tool === 'query_inquiries') {
     const rows = (r.items || []).map((i) =>
       `<div class="ag-qrow" data-ag-i="${esc(i.id)}">` +
-      `<b>${esc(i.clientName || '未署名')}</b><span class="sub">${esc([i.product, i.status, i.receivedAt].filter(Boolean).join(' · ') || '—')}${i.expectedAmount ? ' · ' + i.expectedAmount + ' ' + esc(i.currency || 'USD') : ''}</span></div>`).join('');
+      `<b>${esc(i.clientName || '未署名')}${code(i)}</b><span class="sub">${esc([i.product, i.status, i.receivedAt].filter(Boolean).join(' · ') || '—')}${i.expectedAmount ? ' · ' + i.expectedAmount + ' ' + esc(i.currency || 'USD') : ''}</span></div>`).join('');
     return `<div class="ag-qcard"><div class="ag-qtitle">询盘匹配 ${r.total} 条（显示前 ${(r.items || []).length} 条，点击行跳转询盘）</div>${rows || '<div class="muted">无匹配询盘</div>'}</div>`;
   }
 
@@ -753,7 +804,8 @@ function agentQueryCardHtml(q) {
     const ordRows = (r.recentOrders || []).map((o) => `<div class="ag-qline">· ${esc(o.orderNo || '订单')} ${o.amount || 0} ${esc(o.currency || '')}（${esc(o.status || '?')}）</div>`).join('');
     const commRows = (r.recentComms || []).map((m) => `<div class="ag-qline">· [${esc(m.date || '')}] ${esc(m.channel || '')}：${esc(m.content || '')}</div>`).join('');
     return `<div class="ag-qcard">` +
-      `<div class="ag-qtitle"><span data-ag-c="${esc(c.id)}" style="cursor:pointer;text-decoration:underline;">${esc(c.company || '未命名')}</span> · ${esc(c.country || '?')} · 阶段 ${esc(c.stage || '未补充')}</div>` +
+      `<div class="ag-qtitle"><span data-ag-c="${esc(c.id)}" style="cursor:pointer;text-decoration:underline;">${esc(c.company || '未命名')}</span>${code(c)} · ${esc(c.country || '?')} · 阶段 ${esc(c.stage || '未补充')}</div>` +
+      (c.codeAliases?.length ? '<div class="ag-qline muted">合并前编号 ' + esc(c.codeAliases.join('、')) + '</div>' : '') +
       `<div class="ag-qline">联系人 ${esc(c.contactName || '—')}｜${esc(c.email || '—')}｜${esc(c.phone || '—')}</div>` +
       `<div class="ag-qline">询盘 ${cnt.inquiries || 0} 条｜报价 ${cnt.quotations || 0} 单｜订单 ${cnt.orders || 0} 单${c.nextFollowUp ? '｜下次跟进 ' + esc(c.nextFollowUp) : ''}</div>` +
       (inqRows ? `<div class="ag-qtitle" style="margin-top:4px;">近期询盘</div>${inqRows}` : '') +
@@ -762,15 +814,89 @@ function agentQueryCardHtml(q) {
       `</div>`;
   }
 
+  if (q.tool === 'query_doc_numbers') {
+    const blocks = [];
+    if (r.quotations) {
+      const qt = r.quotations;
+      const pfx = Object.entries(qt.byPrefix || {}).map(([k, v]) => `${esc(k)}: ${esc(v.latestNo)}`).join(' · ');
+      blocks.push(`<div class="ag-qline"><b>报价单</b>：最新 <b>${esc(qt.companyLatestNo || '暂无')}</b>${qt.suggestedNextSeq ? `（建议下个流水号 <b>${esc(qt.suggestedNextSeq)}</b>）` : ''} · 共 ${qt.totalNumbered || 0} 份</div>` + (pfx ? `<div class="ag-qline muted">按前缀：${pfx}</div>` : ''));
+    }
+    if (r.orders) {
+      const od = r.orders;
+      const pfx = Object.entries(od.byPrefix || {}).map(([k, v]) => `${esc(k)}: ${esc(v.latestNo)}`).join(' · ');
+      blocks.push(`<div class="ag-qline"><b>订单</b>：最新 <b>${esc(od.companyLatestNo || '暂无')}</b>${od.suggestedNextSeq ? `（建议下个流水号 <b>${esc(od.suggestedNextSeq)}</b>）` : ''} · 共 ${od.totalNumbered || 0} 笔</div>` + (pfx ? `<div class="ag-qline muted">按前缀：${pfx}</div>` : ''));
+    }
+    return `<div class="ag-qcard"><div class="ag-qtitle">单号进度核查（${esc(r.today || '')}）</div>${blocks.join('')}</div>`;
+  }
+
+  if (q.tool === 'sales_analytics') {
+    const od = r.orders || {}, cl = r.clients || {}, rev = r.revenue || {}, qt = r.quotations || {}, tg = r.salesTarget;
+    const fmtCny = (n) => '¥' + Number(n || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const curText = Object.entries(rev.byCurrency || {}).map(([k, v]) => `${esc(k)} ${Number(v).toLocaleString('zh-CN')}`).join(' · ');
+    return `<div class="ag-qcard">` +
+      `<div class="ag-qtitle">经营统计 · ${esc(r.period || '')}（${esc(r.scope || '')}）</div>` +
+      `<div class="ag-qline">成交客户 <b>${cl.dealClientsCount || 0}</b> 家（新成交 ${cl.newDealClients || 0}｜老客复购 ${cl.oldRepeatClients || 0}）｜成交订单 <b>${od.dealOrders || 0}</b> 笔</div>` +
+      `<div class="ag-qline">成交总额 <b>${fmtCny(rev.turnoverCny)}</b>${curText ? `（原币：${curText}）` : ''}</div>` +
+      `<div class="ag-qline">已收 ${fmtCny(rev.receivedCny)}｜待收 ${fmtCny(rev.outstandingCny)}｜有尾款待收 ${od.pendingBalanceOrders || 0} 笔</div>` +
+      `<div class="ag-qline">同期报价 ${qt.totalInPeriod || 0} 份，已转单 ${qt.convertedToOrder || 0} 份（转单率 ${esc(qt.conversionRate || '0%')}）</div>` +
+      (r.breakdown || []).filter((row) => row.client && row.clientCode).map((row) =>
+        '<div class="ag-qline">' + esc(row.client) + code(row) + ' · ' + fmtCny(row.turnoverCny) + '</div>').join('') +
+      (tg ? `<div class="ag-qline">业绩目标 ${fmtCny(tg.targetCny)}，完成率 <b>${esc(tg.completionRate)}</b></div>` : '') +
+      `</div>`;
+  }
+
+  if (q.tool === 'query_quotations') {
+    const rows = (r.items || []).map((it) =>
+      `<div class="ag-qrow" data-ag-q="${esc(it.id)}" title="点击查看报价单">` +
+      `<b>${esc(it.quoteNo || '未填单号')} · ${esc(it.clientName || '未署名')}${code(it)}</b>` +
+      `<span class="sub">${esc(it.status || '草稿')} · V${it.version || 1} · ${Number(it.totalAmount || 0).toLocaleString('zh-CN')} ${esc(it.currency || 'USD')}${it.createdAt ? ' · ' + esc(it.createdAt) : ''}</span></div>`).join('');
+    return `<div class="ag-qcard"><div class="ag-qtitle">报价单匹配 ${r.total || 0} 份${r.latestQuoteNo ? '（最新 ' + esc(r.latestQuoteNo) + '）' : ''}，显示前 ${(r.items || []).length} 份</div>${rows || '<div class="muted">无匹配报价单</div>'}</div>`;
+  }
+
+  if (q.tool === 'query_orders') {
+    const rows = (r.items || []).map((o) =>
+      `<div class="ag-qrow" data-ag-o="${esc(o.id)}" title="点击查看订单">` +
+      `<b>${esc(o.orderNo || '未填单号')} · ${esc(o.clientName || '未署名')}${code(o)}</b>` +
+      `<span class="sub">${esc(o.status || '')} · ${Number(o.amount || 0).toLocaleString('zh-CN')} ${esc(o.currency || 'USD')}${o.orderDate ? ' · ' + esc(o.orderDate) : ''}</span></div>`).join('');
+    return `<div class="ag-qcard"><div class="ag-qtitle">订单匹配 ${r.total || 0} 笔（显示前 ${(r.items || []).length} 笔）</div>${rows || '<div class="muted">无匹配订单</div>'}</div>`;
+  }
+
+  if (q.tool === 'query_quotation_detail' || q.tool === 'query_order_detail') {
+    const doc = r.quotation || r.order;
+    if (!doc?.clientCode) return '';
+    return '<div class="ag-qcard"><div class="ag-qtitle">' + esc(doc.quoteNo || doc.orderNo || '单据详情') +
+      '</div><div class="ag-qline">' + esc(doc.clientName || '未署名') + code(doc) + '</div></div>';
+  }
+
+  if (q.tool === 'query_comms' || q.tool === 'query_shipments') {
+    const comm = q.tool === 'query_comms';
+    const rows = (r.items || []).map((it) => {
+      const fields = comm ? [it.date, it.channel, it.summary || it.content] : [it.orderNo, it.status, it.blNo];
+      return '<div class="ag-qline"><b>' + esc(it.clientName || '未署名') + code(it) +
+        '</b> ' + esc(fields.filter(Boolean).join(' · ')) + '</div>';
+    }).join('');
+    return '<div class="ag-qcard"><div class="ag-qtitle">' + (comm ? '沟通' : '出货') +
+      '记录 ' + Number(r.total || 0) + ' 条</div>' + rows + '</div>';
+  }
+
+  if (q.tool === 'query_tasks') {
+    const rows = (r.items || []).map((t) =>
+      `<div class="ag-qrow" data-ag-t="${esc(t.id)}" title="点击前往任务日历">` +
+      `<b>${esc(t.title || '未命名任务')}${code(t)}</b>` +
+      `<span class="sub">${esc(t.status || '待办')} · ${esc(t.priority || '中')}优先级${t.dueDate ? ' · 截止 ' + esc(t.dueDate) : ''}</span></div>`).join('');
+    return `<div class="ag-qcard"><div class="ag-qtitle">任务匹配 ${r.total || 0} 条（显示前 ${(r.items || []).length} 条）</div>${rows || '<div class="muted">无匹配任务</div>'}</div>`;
+  }
+
   if (q.tool === 'crm_stats') {
-    const cl = r.clients || {}, iq = r.inquiries || {}, od = r.orders || {}, tk = r.tasks || {};
+    const cl = r.clients || {}, iq = r.inquiries || {}, qt = r.quotations || {}, od = r.orders || {}, tk = r.tasks || {};
     const kv = (o) => Object.entries(o || {}).map(([k, v]) => `${esc(k)} ${v}`).join('、') || '无';
-    const odRows = (r.overdueFollowUps || []).map((c) => `<div class="ag-qline">· ${esc(c.company)}（应跟进 ${esc(c.nextFollowUp)}）</div>`).join('');
+    const odRows = (r.overdueFollowUps || []).map((c) => `<div class="ag-qline">· ${esc(c.company)}${code(c)}（应跟进 ${esc(c.nextFollowUp)}）</div>`).join('');
     return `<div class="ag-qcard">` +
       `<div class="ag-qtitle">统计概况（${esc(r.today || '')}）</div>` +
       `<div class="ag-qline">客户 ${cl.total || 0} 家：${kv(cl.byStage)}</div>` +
       `<div class="ag-qline">询盘 ${iq.total || 0} 条：${kv(iq.byStatus)}</div>` +
-      `<div class="ag-qline">订单 ${od.total || 0} 条：${kv(od.byStatus)}</div>` +
+      (qt.total != null ? `<div class="ag-qline">报价 ${qt.total} 份${qt.latestQuoteNo ? '（最新 ' + esc(qt.latestQuoteNo) + '）' : ''}：${kv(qt.byStatus)}</div>` : '') +
+      `<div class="ag-qline">订单 ${od.total || 0} 条${od.latestOrderNo ? '（最新 ' + esc(od.latestOrderNo) + '）' : ''}：${kv(od.byStatus)}</div>` +
       `<div class="ag-qline">任务：待办 ${tk.open || 0}｜今日到期 ${tk.dueToday || 0}｜超期 ${tk.overdue || 0}</div>` +
       (odRows ? `<div class="ag-qtitle" style="margin-top:4px;">超期未跟进（前10）</div>${odRows}` : '') +
       `</div>`;
@@ -778,7 +904,7 @@ function agentQueryCardHtml(q) {
   return '';
 }
 
-// 查询卡片交互：客户行→360°视图；询盘行→询盘视图
+// 查询卡片交互：客户行→360°视图；询盘行→询盘视图；报价/订单行→抽屉详情；任务行→任务日历
 function wireAgentQueryCards(scope) {
   const root = scope || document;
   root.querySelectorAll('[data-ag-c]:not([data-ag-wired])').forEach((el) => {
@@ -791,6 +917,24 @@ function wireAgentQueryCards(scope) {
       if (typeof switchView === 'function') switchView('enquiry');
       if (window.openInqModal) { try { window.openInqModal(el.dataset.agI); } catch (e) {} }
     });
+  });
+  root.querySelectorAll('[data-ag-q]:not([data-ag-wired])').forEach((el) => {
+    el.dataset.agWired = '1';
+    el.addEventListener('click', () => {
+      if (typeof switchView === 'function') switchView('quotations');
+      if (window.crmSalesOpen) { try { window.crmSalesOpen('quotes', el.dataset.agQ); } catch (e) {} }
+    });
+  });
+  root.querySelectorAll('[data-ag-o]:not([data-ag-wired])').forEach((el) => {
+    el.dataset.agWired = '1';
+    el.addEventListener('click', () => {
+      if (typeof switchView === 'function') switchView('orders');
+      if (window.crmSalesOpen) { try { window.crmSalesOpen('orders', el.dataset.agO); } catch (e) {} }
+    });
+  });
+  root.querySelectorAll('[data-ag-t]:not([data-ag-wired])').forEach((el) => {
+    el.dataset.agWired = '1';
+    el.addEventListener('click', () => { if (typeof switchView === 'function') switchView('tasks'); });
   });
 }
 window.wireAgentQueryCards = wireAgentQueryCards;
@@ -1101,7 +1245,7 @@ window.INQ_STATUS_SET = INQ_STATUS_SET;
 
 async function extractQuotation(text, requestOptions={}) {
   const {content}=await aiChat([
-    {role:'system',content:`从报价单中提取 JSON：quoteNo, clientName（买方而非卖方）, contactName（买方联系人）, projectName, currency（ISO 币种代码，人民币为 CNY）, tradeTerms（贸易条款，如 FOB Shanghai、含税出厂价）, depositPercent（明确约定的定金百分比，30% 填 30；未知填 null）, country（买方国家）, contactEmail（买方全部邮箱，多个用分号分隔）, contactPhone（买方电话）, website（买方网站）, validUntil（YYYY-MM-DD）, deliveryDays（天数，日期或范围写入 notes，不猜天数）, paymentTerms（完整付款条款）, notes, totalAmount（原文总额）, items。
+    {role:'system',content:`从报价单中提取 JSON：quoteNo, clientName（买方名称，不含内部客户编号或旧号）, contactName（买方联系人）, projectName, currency（ISO 币种代码，人民币为 CNY）, tradeTerms（贸易条款，如 FOB Shanghai、含税出厂价）, depositPercent（明确约定的定金百分比，30% 填 30；未知填 null）, country（买方国家）, contactEmail（买方全部邮箱，多个用分号分隔）, contactPhone（买方电话）, website（买方网站）, validUntil（YYYY-MM-DD）, deliveryDays（天数，日期或范围写入 notes，不猜天数）, paymentTerms（完整付款条款）, notes, totalAmount（原文总额）, items。
 items 每项包含 type（equipment/installation/shipping/spare/tax/other）、name、description（保留原文规格）、qty、unit（仅原文明确的单位，否则空字符串）、unitPrice。产品、运费、安装、税费分别提取，合计不作为分项。数字去掉千分位；未知数字填 null，未知文字填空，不编造、不换算币种、不把单价当总额。保留原报价单号。
 - 文本按 PDF 页面坐标排列，制表符分隔列；合并单元格可能跨多行。先按表头对齐 Model/Name/Qty/Unit price/Sum，再组合完整产品行；同一套货架的 upright/beam/panel 是组成或规格，不拆成重复收费行。name 优先保留“型号/品名（原文）”全文，不能仅取 upright 这样的组件名；完整规格（含层数、厚度、previous order left）写入 description，不得遗漏。数量、单价和金额不得互换。若有金额列核对区，它是按页面顺序标注的同一批行；每个产品/费用行的 qty 和 unitPrice 必须与对应金额行一致，不能把数量默认成 1。
 - 保留零单价、赠送或 previous order left 的行；Bank fee / 银行手续费为 other 分项，不能漏掉。只提取文件中实际出现的收费及零价明细，不为凑总额编造分项。

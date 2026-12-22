@@ -119,7 +119,7 @@
       if (edits > 1) adjustments.push({order,date,quote:family.quote,version:family.version,edits});
     }
     adjustments.sort((a,b) => b.edits - a.edits || b.date.localeCompare(a.date)
-      || String(a.order.orderNo || a.order.id).localeCompare(String(b.order.orderNo || b.order.id)));
+      || (typeof compareDocNo === 'function' ? compareDocNo(a.order.orderNo, b.order.orderNo, -1) : String(a.order.orderNo || a.order.id).localeCompare(String(b.order.orderNo || b.order.id))));
 
     function summarize(groups) {
       let converted = 0, edits = 0, postFirst = 0, postConverted = 0;

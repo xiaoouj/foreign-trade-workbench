@@ -12,7 +12,7 @@
   margin-bottom: 16px;
 }
 .audit-heading h2 { margin: 0 0 4px; font-size: 23px; }
-.audit-heading p { margin: 0; color: var(--muted, #626d86); font-size: 13px; }
+.audit-heading p { margin: 0; color: var(--muted, var(--night-quiet,#626d86)); font-size: 13px; }
 .audit-filter, .audit-results {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -30,7 +30,7 @@
   display: grid;
   gap: 5px;
   min-width: 0;
-  color: var(--muted, #626d86);
+  color: var(--muted, var(--night-quiet,#626d86));
   font-size: 12px;
   font-weight: 600;
 }
@@ -46,7 +46,7 @@
   padding: 13px 16px;
 }
 .audit-results-head h3 { margin: 0; font-size: 15px; }
-.audit-results-head span, .audit-footer { color: var(--muted, #626d86); font-size: 12px; }
+.audit-results-head span, .audit-footer { color: var(--muted, var(--night-quiet,#626d86)); font-size: 12px; }
 .audit-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
 .audit-table th, .audit-table td {
   padding: 10px 14px;
@@ -56,14 +56,14 @@
   overflow-wrap: anywhere;
 }
 .audit-table th {
-  background: var(--bg, #f4f6fb);
-  color: var(--muted, #626d86);
+  background: var(--bg, var(--night-subtle,#f4f6fb));
+  color: var(--muted, var(--night-quiet,#626d86));
   font-size: 12px;
 }
 .audit-table th:nth-child(1) { width: 120px; }
 .audit-table th:nth-child(2) { width: 120px; }
 .audit-table th:nth-child(3) { width: 125px; }
-.audit-table small { display: block; color: var(--muted, #626d86); font-size: 12px; margin-top: 3px; }
+.audit-table small { display: block; color: var(--muted, var(--night-quiet,#626d86)); font-size: 12px; margin-top: 3px; }
 .audit-table .aud-when { font-variant-numeric: tabular-nums; }
 .audit-table .aud-operation .badge { display: inline-block; padding: 2px 8px; }
 .audit-table .aud-summary { line-height: 1.5; }
@@ -91,7 +91,7 @@
 }
 #view-audit .audit-pages button[aria-current] { background: var(--brand); color: white; border-color: var(--brand); }
 #view-audit .audit-pages button:disabled { opacity: .42; cursor: default; }
-.audit-empty { padding: 26px 14px; text-align: center; color: var(--muted, #626d86); border-top: 1px solid var(--line); }
+.audit-empty { padding: 26px 14px; text-align: center; color: var(--muted, var(--night-quiet,#626d86)); border-top: 1px solid var(--line); }
 @container audit (max-width: 800px) {
   .audit-filter { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

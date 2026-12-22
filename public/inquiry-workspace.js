@@ -4,7 +4,7 @@
  var draw=null,loadState='pending';
  window.crmEnquiryRender=function(){if(draw)draw()};
  window.renderInqWorkspaceList=window.crmEnquiryRender;
- window.setInqWorkspaceLoadState=function(state){loadState=state;if(draw)draw()};
+ window.setInqWorkspaceLoadState=function(state){loadState=state;if(draw && (state!=='pending'||!window.CRMPrototype.allInquiries().length))draw()};
  document.addEventListener('DOMContentLoaded',function(){
  var CP=window.CRMPrototype,root=document.getElementById('crm-enquiry'),idmap={"fmoreBtn": "eqp-fmoreBtn", "nextD": "eqp-nextD", "bX": "eqp-bX", "moreBtn": "eqp-moreBtn", "drTitle": "eqp-drTitle", "fFl": "eqp-fFl", "viewSeg": "eqp-viewSeg", "stages": "inqStageSummary", "count": "eqp-count", "note": "eqp-note", "fbar": "eqp-fbar", "fpanel": "eqp-fpanel", "drawer": "eqp-drawer", "page": "eqp-page", "sum": "eqp-sum", "addBtn": "inqAdd", "fmoreInfo": "eqp-fmoreInfo", "q": "inqSearch", "reset": "eqp-reset", "qWrap": "eqp-qWrap", "anomBtn": "eqp-anomBtn", "batch": "eqp-batch", "ckAll": "eqp-ckAll", "fSrc": "eqp-fSrc", "board": "eqp-board", "moreMenu": "eqp-moreMenu", "view": "eqp-view", "bN": "eqp-bN", "saveNote": "eqp-saveNote", "headSub": "eqp-headSub", "drX": "eqp-drX", "draftBtn": "eqp-draftBtn", "fOwner": "eqp-fOwner", "fmore": "eqp-fmore", "drBg": "eqp-drBg"};
  if(!root)return;
@@ -27,9 +27,17 @@
   function sumLabel(rows,short){var a=amountSum(rows),known=rows.some(q=>q.hasAmount&&cny(q)!=null);return (known?'¥'+fmtW(a.value):a.missing?'待折算':'')+(a.missing&&known?' + '+a.missing+' 笔待折算':'');}
   function amt(q){return q.hasAmount?q.a.toLocaleString('en-US',{maximumFractionDigits:2})+' '+esc(q.cur||'USD'):q.invalidAmount?'金额待核对':''}
   function byId(id){return IQ.find(q=>q.i===String(id))}
+  var clientFor=()=>null;
+  function archiveCode(q,copyable=false){
+    var code=window.FTWClientCode?.label(clientFor(q.raw));
+    if(!code)return '';
+    if(copyable&&typeof clientCodeButton==='function')return clientCodeButton(code);
+    return '<span class="archive-code" title="客户档案编号">'+esc(code)+'</span>';
+  }
   function refreshData(){
     TODAY=CP.today();var uid=currentUser?.id||'';
     if(account!==uid){if(window.__crmInquiryDataOwner!==uid&&(account||loadState!=='error'))loadState='pending';account=uid;drafts.clear();st.sel={};st.q=st.owner=st.src=st.fl='';st.stage=-1;st.page=1;st.view='board';auxMode='';closeDr();dr.replaceChildren();window.inqClientFilter='';window.inqClientIdFilter='';$('#eqp-country').value=$('#eqp-from').value=$('#eqp-to').value='';$('#q').value='';loadBadges();}
+    clientFor=window.FTWClientCode?.index(CP.allClients()) || (raw=>CP.allClients().find(c=>raw.clientId?c.id===raw.clientId:CP.matches(c,raw)));
     IQ=CP.allInquiries().map(CP.inquiryDTO);legacy=[...new Set(IQ.map(q=>q.s).filter(status=>!S.some(x=>x.k===status||x.of?.includes(status))))];
     if(window.inqFollowFilter===true){st.q=st.owner=st.src='';st.fl='due';st.stage=-1;window.inqClientFilter='';window.inqClientIdFilter='';window.inqFollowFilter=false;$('#q').value='';}
     st.q=$('#q').value.trim();for(var id of Object.keys(st.sel))if(!byId(id))delete st.sel[id];
@@ -63,7 +71,7 @@
     if($('#eqp-from').value&&(!x.d||x.d<$('#eqp-from').value))return false;
     if($('#eqp-to').value&&(!x.d||x.d>$('#eqp-to').value))return false;
     if(st.fl&&!ignoreWarning){var f=flags(x);if(st.fl==='due'&&!(f.late||f.today))return false;if(st.fl==='none'&&(x.nf||colOf(x.s)>=4))return false;if(st.fl==='old'&&!f.old)return false;if(st.fl==='nolink'&&!f.nolink)return false}
-    if(q&&[x.c,x.p,x.m,x.k].join(' ').toLowerCase().indexOf(q)<0)return false;
+    if(q&&[x.c,x.p,x.m,x.k].join(' ').toLowerCase().indexOf(q)<0&&!window.FTWClientCode?.matches(clientFor(x.raw),q))return false;
     return true})}
 
   function renderTop(L){
@@ -82,12 +90,41 @@
     else if(f.today)pills.push('<span class="pill soon">'+ic('clock')+'今天跟进</span>');
     if(f.old)pills.push('<span class="pill old">'+f.age+' 天未推进</span>');
     if(c>=1&&c<=4)pills.push(q.nq||q.no?'<span class="pill ok">'+ic('link')+'报价 '+q.nq+(q.no?' · 订单 '+q.no:'')+'</span>':'<span class="pill no">未关联报价</span>');
-    return '<div class="ic'+(f.late?' late':'')+'" role="button" tabindex="0" draggable="true" data-open="'+q.i+'" aria-label="'+esc(q.c)+'，'+esc(q.s)+(f.late?'，跟进逾期':'')+'"><div class="t"><b>'+esc(q.c||'未命名客户')+'</b>'+av(q.o,1)+'</div>'+
+    return '<div class="ic'+(f.late?' late':'')+'" role="button" tabindex="0" draggable="true" data-open="'+q.i+'" aria-label="'+esc(q.c)+'，'+esc(q.s)+(f.late?'，跟进逾期':'')+'"><div class="t"><b>'+esc(q.c||'未命名客户')+'</b>'+av(q.o,1)+'</div>'+archiveCode(q)+
       '<div class="p"><span>'+esc(q.k||'—')+' · </span>'+esc(q.p||'未说明产品')+'</div>'+(q.why&&c>=1?'<div class="why" title="'+esc(q.why)+'">'+esc(q.why)+'</div>':'')+
       '<div class="f"><span class="amt'+(q.hasAmount?'':' none')+'">'+(q.hasAmount?amt(q):q.invalidAmount?'金额待核对':'未估金额')+'</span><span class="age">'+(q.d?q.d.slice(5)+' 收到':'')+'</span></div>'+(pills.length?'<div class="f">'+pills.join('')+'</div>':'')+'</div>'}
 
   function sortBoard(A){return A.sort(function(a,b){var fa=flags(a),fb=flags(b);if(fa.late!==fb.late)return fa.late?-1:1;return a.d<b.d?1:a.d>b.d?-1:0})}
 
+  let lastBoard=null;
+  // Keep a full screen of cards available once the filter bar sticks. Don't
+  // read layout while scrolling, and leave manual expansion untouched.
+  let boardLimit=8;
+  function observeBoardHeight(){
+    if(!window.ResizeObserver)return;
+    const main=root.closest('main'),bar=$('#fbar');
+    if(!main||!bar)return;
+    let height=0,toolbar=0;
+    const observer=new ResizeObserver(entries=>{
+      for(const entry of entries){
+        const size=entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight;
+        if(entry.target===main)height=size;
+        if(entry.target===bar && size)toolbar=size;
+      }
+      if(!height || !toolbar)return;
+      const free=Math.max(0,Math.floor(height-toolbar));
+      const value=free+'px';
+      const view=$('#view');
+      if(view.style.getPropertyValue('--eqp-available')!==value)view.style.setProperty('--eqp-available',value);
+      const limit=Math.max(8,Math.ceil(free/146));
+      if(limit!==boardLimit){
+        boardLimit=limit;
+        if(st.view==='board'&&!auxMode)draw();
+      }
+    });
+    observer.observe(main,{box:'border-box'});
+    observer.observe(bar,{box:'border-box'});
+  }
   function render(){
     refreshData();st.state=loadState==='error'&&!IQ.length?'error':(loadState==='pending'||window.__crmInquiryDataOwner!==account)&&!IQ.length?'loading':'ok';
     var dirty=st.q||st.owner||st.src||st.fl||st.stage>=0||window.inqClientFilter||window.inqClientIdFilter||$('#eqp-country').value||$('#eqp-from').value||$('#eqp-to').value;
@@ -110,10 +147,18 @@
     $('#count').innerHTML='共 <b>'+shown.length+'</b> 条'+(shown.length!==IQ.length?' / '+IQ.length:'');
     if(!shown.length){V.innerHTML='<section class="card"><div class="empty">'+ic('search')+'<h3>没有符合条件的询盘</h3><p>换个关键词，或者放宽筛选条件。</p><button class="btn" data-reset>清空筛选</button></div></section>';renderBatch();return}
     if(st.view==='board'){
-      V.innerHTML='<div class="board" id="eqp-board">'+S.concat(legacy.map(k=>({k,c:'var(--c-lost)',t:'t-lost'}))).map(function(s,i){
+      const markup='<div class="board" id="eqp-board">'+S.concat(legacy.map(k=>({k,c:'var(--c-lost)',t:'t-lost'}))).map(function(s,i){
         if(st.stage>=0&&st.stage!==i)return '';
-        var A=sortBoard(L.filter(function(q){return colOf(q.s)===i})),sum=amountSum(A).value,lim=st.expand[i]?A.length:8;
+        var A=sortBoard(L.filter(function(q){return colOf(q.s)===i})),sum=amountSum(A).value,lim=st.expand[i]?A.length:boardLimit;
         return '<section class="col" style="--c:'+s.c+'" data-col="'+i+'" aria-label="'+s.k+'，'+A.length+' 条"><div class="col-h"><i></i><h3>'+s.k+'</h3><span class="n">'+A.length+'</span><span class="amt">'+(sumLabel(A)||'')+'</span></div><div class="col-b">'+(A.length?A.slice(0,lim).map(card).join(''):'<div class="nil">暂无询盘<br>可把卡片拖到这里</div>')+'</div>'+(A.length>lim?'<button class="more" data-expand="'+i+'">再显示 '+(A.length-lim)+' 条</button>':'')+'</section>'}).join('')+'</div>';
+      // An unchanged refresh keeps the scroll position, keyboard focus and drag target.
+      const previous=$('#board');
+      if(!previous || lastBoard!==markup){
+        const left=previous?.scrollLeft||0;
+        V.innerHTML=markup;
+        lastBoard=markup;
+        if(left)$('#board').scrollLeft=left;
+      }
       $$('.batch').forEach(function(b){b.classList.remove('show')});
     }else{
       var sk=st.sort.split(':'),key=sk[0],dir=sk[1]==='desc'?-1:1;
@@ -122,12 +167,12 @@
       function th(k,l,cls){var on=key===k;return '<th class="'+(cls||'')+'"'+(on?' aria-sort="'+(dir>0?'ascending':'descending')+'"':'')+'><button data-sort="'+k+'">'+l+ic('sort')+'</button></th>'}
       var allOn=rows.every(function(q){return st.sel[q.i]});
       V.innerHTML='<section class="card lst"><div class="tbl-wrap"><table class="tbl"><thead><tr><th class="ck"><input type="checkbox" id="eqp-ckAll" aria-label="选择本页" '+(allOn?'checked':'')+'></th><th>客户</th><th>需求产品</th>'+th('s','阶段')+th('a','预计金额','r')+'<th>负责人</th>'+th('d','收到')+th('nf','下次跟进')+'<th>报价 / 订单</th></tr></thead><tbody>'+
-        rows.map(function(q){var f=flags(q),n=q.nf?dd(TODAY,q.nf):null;return '<tr data-open="'+q.i+'" class="'+(st.sel[q.i]?'sel':'')+'"><td class="ck"><input type="checkbox" data-ck="'+q.i+'" aria-label="选择 '+esc(q.c)+'" '+(st.sel[q.i]?'checked':'')+'></td><td><div class="who"><b>'+esc(q.c||'未命名客户')+'</b><span>'+esc(q.k||'—')+' · '+esc(q.src||'未填写')+'</span></div></td><td><span class="p2" title="'+esc(q.p)+'">'+esc(q.p||'未说明产品')+'</span></td><td><span class="tag '+tagOf(q.s)+'">'+esc(q.s)+'</span></td><td class="r">'+(q.hasAmount?'<span class="dt">'+amt(q)+'</span>':'<span class="dim">—</span>')+'</td><td>'+av(q.o)+'</td><td><span class="dt">'+esc((q.d||'').slice(5))+'<small>'+q.age+' 天前</small></span></td><td>'+(q.nf?'<span class="dt'+(n<0?' late':n===0?' soon':'')+'">'+q.nf.slice(5)+'<small>'+(n<0?'逾期 '+(-n)+' 天':n===0?'今天':n+' 天后')+'</small></span>':'<span class="dim">未安排</span>')+'</td><td>'+(q.nq||q.no?'<span class="pill ok">报价 '+q.nq+' · 订单 '+q.no+'</span>':'<span class="dim">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div>'+
+        rows.map(function(q){var f=flags(q),n=q.nf?dd(TODAY,q.nf):null;return '<tr data-open="'+q.i+'" class="'+(st.sel[q.i]?'sel':'')+'"><td class="ck"><input type="checkbox" data-ck="'+q.i+'" aria-label="选择 '+esc(q.c)+'" '+(st.sel[q.i]?'checked':'')+'></td><td><div class="who"><b>'+esc(q.c||'未命名客户')+'</b><span>'+esc(q.k||'—')+' · '+esc(q.src||'未填写')+'</span>'+archiveCode(q)+'</div></td><td><span class="p2" title="'+esc(q.p)+'">'+esc(q.p||'未说明产品')+'</span></td><td><span class="tag '+tagOf(q.s)+'">'+esc(q.s)+'</span></td><td class="r">'+(q.hasAmount?'<span class="dt">'+amt(q)+'</span>':'<span class="dim">—</span>')+'</td><td>'+av(q.o)+'</td><td><span class="dt">'+esc((q.d||'').slice(5))+'<small>'+q.age+' 天前</small></span></td><td>'+(q.nf?'<span class="dt'+(n<0?' late':n===0?' soon':'')+'">'+q.nf.slice(5)+'<small>'+(n<0?'逾期 '+(-n)+' 天':n===0?'今天':n+' 天后')+'</small></span>':'<span class="dim">未安排</span>')+'</td><td>'+(q.nq||q.no?'<span class="pill ok">报价 '+q.nq+' · 订单 '+q.no+'</span>':'<span class="dim">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div>'+
         '<div class="pager"><span>第 <b class="num">'+((st.page-1)*st.per+1)+'–'+Math.min(R.length,st.page*st.per)+'</b> 条，共 '+R.length+' 条</span><span class="sp"></span><div class="pg">'+CP.pageNav(st.page,pages,'data-pg','page')+'</div></div></section>';
       renderBatch();
     }
   }
-  function positionBatch(){var b=$('#batch'),r=root.getBoundingClientRect();b.style.left=Math.max(b.offsetWidth/2+14,Math.min(innerWidth-b.offsetWidth/2-14,r.left+r.width/2))+'px';}
+  function positionBatch(){var b=$('#batch');if(!b.classList.contains('show'))return;var r=root.getBoundingClientRect();b.style.left=Math.max(b.offsetWidth/2+14,Math.min(innerWidth-b.offsetWidth/2-14,r.left+r.width/2))+'px';}
   function renderBatch(){inqSelected.clear();Object.keys(st.sel).forEach(id=>inqSelected.add(id));var n=Object.keys(st.sel).length;$('#bN').textContent=n;$('#batch').classList.toggle('show',n>0&&st.view==='list');positionBatch()}
 
   function moveTo(q,status){if(q&&q.s!==status)return window.crmChangeInquiryStage(q.i,status);}
@@ -144,11 +189,11 @@
     for(var entry of CP.logs(raw.stageLog))timeline.push({date:CP.day(entry.at),text:(entry.from||'建立询盘')+' → '+entry.to+' · '+(entry.reason||'历史记录未填写原因'),actor:entry.by,at:Number(entry.at)||0});
     timeline.sort((a,b)=>b.at-a.at);if(q.d)timeline.push({date:q.d,text:'收到询盘 · 来源 '+(q.src||'未填写')});
     var steps=['新询盘','已报价','等回复','谈判中','成交','暂缓','无效'];if(q.s==='输单')steps.push('输单');
-    var client=CP.allClients().find(c=>q.cid?c.id===q.cid:CP.matches(c,raw));
+    var client=clientFor(raw);
     var business='<button type="button" data-enquiry-action="links"><b>'+(q.nq||q.no?'报价 '+q.nq+' 份 · 订单 '+q.no+' 份':'还没有关联报价单')+'</b><span class="amt">'+ic('arrow','width:15px;height:15px;color:var(--muted)')+'</span><span>'+(q.nq||q.no?'查看报价与订单，或补关联历史记录':(['已报价','等回复','谈判中'].includes(q.s)?'请关联对应报价，便于核对业务进展':'报价后在这里关联'))+'</span></button>';
     business+=q.links.quotes.map(x=>'<button type="button" data-linked-quote="'+esc(x.id)+'"><b>报价 '+esc(x.quoteNo||'未填编号')+'</b><span class="amt">'+esc(x.status||'草稿')+'</span><span>'+esc(x.currency||'USD')+' '+qtTotal(x.items).toLocaleString()+'</span></button>').join('');
     business+=q.links.orders.map(x=>'<button type="button" data-linked-order="'+esc(x.id)+'"><b>订单 '+esc(x.orderNo||'未填编号')+'</b><span class="amt">'+esc(x.status||'待确认')+'</span><span>'+esc(x.currency||'USD')+' '+Number(x.amount||0).toLocaleString()+'</span></button>').join('');
-    dr.innerHTML='<div class="dr-h"><button class="btn btn-ghost icon-btn x" id="eqp-drX" aria-label="关闭">'+ic('x')+'</button><div class="eb"><span class="tag '+tagOf(q.s)+'">'+esc(q.s)+'</span><span>'+esc(q.src||'未填写来源')+' · '+(q.d?q.age+' 天前收到':'收到日期未填写')+'</span>'+(f.late?'<span class="pill late">跟进逾期</span>':'')+'</div><h2 id="eqp-drTitle">'+esc(q.c||'未命名客户')+'</h2><div class="sub">'+esc(q.k||'—')+' · '+esc(q.p||'未说明产品')+'</div><div class="stepper" role="group" aria-label="切换阶段">'+steps.map((s,i)=>'<button type="button" data-move="'+s+'" class="'+(i>=5?'alt':i<c&&c<5?'done':'')+'"'+(q.s===s?' aria-current="step"':'')+'>'+s+'</button>').join('')+'</div><div class="dr-acts"><button type="button" class="btn btn-pri" data-focus-note>'+ic('pen')+'写跟进</button><button type="button" class="btn" data-enquiry-action="quote">'+ic('file')+(q.nq?'查看报价':'生成报价')+'</button><button type="button" class="btn" data-enquiry-action="whatsapp">'+ic('chat')+'WhatsApp</button><button type="button" class="btn" data-enquiry-action="edit">编辑</button><button type="button" class="btn" data-del-inquiry style="color:#be123c">删除</button></div></div><div class="dr-b"><section class="dr-sec"><h3>需求</h3><dl class="kv">'+kv('产品',esc(q.p),'full')+kv('型号 / 规格',esc(q.m))+kv('预计金额',q.hasAmount?'<span class="num" style="font:700 16px var(--num)">'+amt(q)+'</span>'+(q.cur!=='CNY'?'<br><small class="dim">'+(cny(q)==null?'汇率未就绪，待折算':'≈ ¥'+Math.round(cny(q)).toLocaleString('zh-CN'))+'</small>':''):q.invalidAmount?'金额待核对':'')+kv('样品',esc(q.sample))+kv('负责人',av(q.o))+'</dl>'+(raw.notes||raw.chatLog?'<details class="crm-original"><summary>原始询盘与沟通</summary>'+ (raw.notes?'<pre>'+esc(raw.notes)+'</pre>':'')+(raw.chatLog?'<pre>'+esc(typeof raw.chatLog==='string'?raw.chatLog:JSON.stringify(raw.chatLog,null,2))+'</pre>':'')+'</details>':'')+'</section><section class="dr-sec"><h3>关联报价 / 订单</h3><div class="mini">'+business+'<button type="button" data-enquiry-action="client"><b>'+(client?'客户档案：'+esc(client.company):'未关联客户档案')+'</b><span class="amt">'+ic('arrow','width:15px;height:15px;color:var(--muted)')+'</span><span>'+(client?'打开客户资料':'去客户资料中建档或匹配')+'</span></button></div></section><section class="dr-sec"><h3>跟进记录 <span class="n">'+(CP.logs(raw.followLog)).length+'</span></h3><textarea class="note-in" id="eqp-note" maxlength="8000" placeholder="客户回复了什么？下一步做什么？">'+esc(draft.content)+'</textarea><div class="note-f"><label class="hint">下次跟进 <input type="date" class="in in-num" id="eqp-nextD" value="'+esc(draft.date)+'" style="height:30px;width:auto;padding:0 8px;margin-left:4px"></label><button class="btn btn-pri" id="eqp-saveNote" '+(!draft.content.trim()||followBusy.has(q.i)?'disabled':'')+'>保存跟进</button></div><p class="crm-save-error" id="eqp-noteError" role="status">'+esc(draft.error||'')+'</p><ul class="tl" style="margin-top:16px">'+timeline.map(t=>'<li class="'+(t.cls||'')+'"><time>'+esc(t.date||'日期未记录')+(t.actor?' · '+esc(t.actor):'')+'</time><span class="crm-timeline-content">'+esc(t.text)+'</span></li>').join('')+'</ul></section></div>';
+    dr.innerHTML='<div class="dr-h"><button class="btn btn-ghost icon-btn x" id="eqp-drX" aria-label="关闭">'+ic('x')+'</button><div class="eb"><span class="tag '+tagOf(q.s)+'">'+esc(q.s)+'</span><span>'+esc(q.src||'未填写来源')+' · '+(q.d?q.age+' 天前收到':'收到日期未填写')+'</span>'+(f.late?'<span class="pill late">跟进逾期</span>':'')+'</div><h2 id="eqp-drTitle">'+esc(q.c||'未命名客户')+'</h2>'+archiveCode(q,true)+'<div class="sub">'+esc(q.k||'—')+' · '+esc(q.p||'未说明产品')+'</div><div class="stepper" role="group" aria-label="切换阶段">'+steps.map((s,i)=>'<button type="button" data-move="'+s+'" class="'+(i>=5?'alt':i<c&&c<5?'done':'')+'"'+(q.s===s?' aria-current="step"':'')+'>'+s+'</button>').join('')+'</div><div class="dr-acts"><button type="button" class="btn btn-pri" data-focus-note>'+ic('pen')+'写跟进</button><button type="button" class="btn" data-enquiry-action="quote">'+ic('file')+(q.nq?'查看报价':'生成报价')+'</button><button type="button" class="btn" data-enquiry-action="whatsapp">'+ic('chat')+'WhatsApp</button><button type="button" class="btn" data-enquiry-action="edit">编辑</button><button type="button" class="btn" data-del-inquiry style="color:#be123c">删除</button></div></div><div class="dr-b"><section class="dr-sec"><h3>需求</h3><dl class="kv">'+kv('产品',esc(q.p),'full')+kv('型号 / 规格',esc(q.m))+kv('预计金额',q.hasAmount?'<span class="num" style="font:700 16px var(--num)">'+amt(q)+'</span>'+(q.cur!=='CNY'?'<br><small class="dim">'+(cny(q)==null?'汇率未就绪，待折算':'≈ ¥'+Math.round(cny(q)).toLocaleString('zh-CN'))+'</small>':''):q.invalidAmount?'金额待核对':'')+kv('样品',esc(q.sample))+kv('负责人',av(q.o))+'</dl>'+(raw.notes||raw.chatLog?'<details class="crm-original"><summary>原始询盘与沟通</summary>'+ (raw.notes?'<pre>'+esc(raw.notes)+'</pre>':'')+(raw.chatLog?'<pre>'+esc(typeof raw.chatLog==='string'?raw.chatLog:JSON.stringify(raw.chatLog,null,2))+'</pre>':'')+'</details>':'')+'</section><section class="dr-sec"><h3>关联报价 / 订单</h3><div class="mini">'+business+'<button type="button" data-enquiry-action="client"><b>'+(client?'客户档案：'+esc(client.company):'未关联客户档案')+'</b><span class="amt">'+ic('arrow','width:15px;height:15px;color:var(--muted)')+'</span><span>'+(client?'打开客户资料':'去客户资料中建档或匹配')+'</span></button></div></section><section class="dr-sec"><h3>跟进记录 <span class="n">'+(CP.logs(raw.followLog)).length+'</span></h3><textarea class="note-in" id="eqp-note" maxlength="8000" placeholder="客户回复了什么？下一步做什么？">'+esc(draft.content)+'</textarea><div class="note-f"><label class="hint">下次跟进 <input type="date" class="in in-num" id="eqp-nextD" value="'+esc(draft.date)+'" style="height:30px;width:auto;padding:0 8px;margin-left:4px"></label><button class="btn btn-pri" id="eqp-saveNote" '+(!draft.content.trim()||followBusy.has(q.i)?'disabled':'')+'>保存跟进</button></div><p class="crm-save-error" id="eqp-noteError" role="status">'+esc(draft.error||'')+'</p><ul class="tl" style="margin-top:16px">'+timeline.map(t=>'<li class="'+(t.cls||'')+'"><time>'+esc(t.date||'日期未记录')+(t.actor?' · '+esc(t.actor):'')+'</time><span class="crm-timeline-content">'+esc(t.text)+'</span></li>').join('')+'</ul></section></div>';
     if(!keep){dr.classList.add('open');drBg.classList.add('open');dr.setAttribute('aria-hidden','false');dr.inert=!!document.querySelector('#modal.open');document.body.dataset.crmDrawerOpen='true';setTimeout(()=>$('#drX').focus(),30)}else $('.dr-b',dr).scrollTop=scroll;
   }
   function closeDr(){dr.classList.remove('open');drBg.classList.remove('open');dr.setAttribute('aria-hidden','true');dr.inert=true;cur=null;delete document.body.dataset.crmDrawerOpen;if(opener&&document.body.contains(opener))opener.focus({preventScroll:true})}
@@ -194,7 +239,7 @@
     if(action==='quote')return q.links.quotes.length?openQuoteModal(q.links.quotes.slice().sort((a,b)=>(b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0))[0].id):createQuoteFromInquiry(q.raw);
     if(action==='whatsapp')return openWaForInquiry(q.i);
     if(action==='edit')return openInqModal(q.i);
-    if(action==='client'){var client=CP.allClients().find(c=>q.cid?c.id===q.cid:CP.matches(c,q.raw));closeDr();switchView('clients');if(client)window.crmClientOpen(client.id);else openClientModal(null,{company:q.c,country:q.k,contactName:q.raw.contactName,contactEmail:q.raw.contactEmail,contactPhone:q.raw.contactPhone});return;}
+    if(action==='client'){var client=clientFor(q.raw);closeDr();switchView('clients');if(client)window.crmClientOpen(client.id);else openClientModal(null,{company:q.c,country:q.k,contactName:q.raw.contactName,contactEmail:q.raw.contactEmail,contactPhone:q.raw.contactPhone});return;}
     if(!e.target.closest('#eqp-saveNote'))return;
     var draft=drafts.get(q.i),content=draft.content.trim(),actor=currentUser?.id;if(!content||followBusy.has(q.i))return;followBusy.add(q.i);$('#saveNote').disabled=true;
     try{var saved=await CP.request('/api/inquiries/'+encodeURIComponent(q.i)+'/followups',{content,nextFollowAt:draft.date});if(currentUser?.id!==actor)return;Object.assign(q.raw,saved);drafts.delete(q.i);render();await loadInquiries().catch(()=>{});ftwToast('跟进已保存');}
@@ -264,14 +309,14 @@
     if(cur&&dr.classList.contains('open')){var q=byId(cur.i);if(q)openDr(q,true);else closeDr()}
     $('#batch').classList.toggle('show',Object.keys(st.sel).length>0&&st.view==='list'&&!auxMode);
   }
-  var baseRender=render;render=function(){var board=$('#board'),left=board?.scrollLeft||0;baseRender();finish();board=$('#board');if(board)board.scrollLeft=left;};
-  draw=render;window.crmEnquiryBatch=()=>{st.sel=Object.fromEntries([...inqSelected].map(id=>[id,1]));renderBatch()};
+  var baseRender=render;render=function(){baseRender();finish()};
+  draw=CP.viewRefresh('enquiry',render);observeBoardHeight();window.crmEnquiryBatch=()=>{st.sel=Object.fromEntries([...inqSelected].map(id=>[id,1]));renderBatch()};
   window.crmInquiryFilterClient=function(id,name){window.inqClientIdFilter=id;window.inqClientFilter=name;st.q=st.owner=st.src=st.fl='';st.stage=-1;$('#q').value='';setView('board')};
   window.openInqDetail=function(id){render();var q=byId(id);if(q){if(!root.closest('.view').classList.contains('active'))switchView('enquiry');if(auxMode)setView('board');openDr(q)}};
   window.closeInqDetail=closeDr;window.inqResetWorkspaceFilters=resetAll;window.inqRefreshDraftBadge=loadBadges;
   CP.wireShell(root,closeDr);
-  window.addEventListener('ftw:inquiriesChanged',()=>{render();loadBadges()});['ftw:dataReady','ftw:ratesReady','ftw:quotationsChanged'].forEach(name=>window.addEventListener(name,render));
-  document.addEventListener('ftw:session-change',()=>{if(!window.__ftwNoticeUser){drafts.clear();st.sel={};closeDr();dr.replaceChildren();loadState='pending';}render()});
-  render();
+  window.addEventListener('ftw:inquiriesChanged',()=>{draw();loadBadges()});['ftw:dataReady','ftw:ratesReady','ftw:quotationsChanged'].forEach(name=>window.addEventListener(name,draw));
+  document.addEventListener('ftw:session-change',()=>{lastBoard=null;if(!window.__ftwNoticeUser){drafts.clear();st.sel={};closeDr();dr.replaceChildren();loadState='pending';}render()});
+  draw();
  });
 })();

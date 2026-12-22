@@ -5,9 +5,10 @@
  const h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const ic=(id,style='')=>'<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"'+(style?' style="'+h(style)+'"':'')+'>'+ (ICONS[id]||'')+'</svg>';
  const sprite=document.createElementNS('http://www.w3.org/2000/svg','svg');sprite.setAttribute('width','0');sprite.setAttribute('height','0');sprite.setAttribute('aria-hidden','true');sprite.style.position='absolute';sprite.innerHTML='<defs>'+Object.entries(ICONS).map(([key,paths])=>'<symbol id="crmi-'+key+'" viewBox="0 0 24 24">'+paths+'</symbol>').join('')+'</defs>';document.body.append(sprite);
- const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
- function day(value){if(value==null||value==='')return '';if(/^\d{4}-\d{2}-\d{2}$/.test(String(value))){const d=new Date(value+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===value?value:'';}const d=new Date(typeof value==='string'&&/^\d{10,13}$/.test(value)?Number(value):value);return Number.isFinite(+d)?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(d):'';}
- const dd=(a,b)=>day(a)&&day(b)?Math.round((Date.parse(day(b)+'T00:00:00Z')-Date.parse(day(a)+'T00:00:00Z'))/864e5):0;
+ const shanghaiDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+ const today=()=>shanghaiDate.format(new Date());
+ function day(value){if(value==null||value==='')return '';if(/^\d{4}-\d{2}-\d{2}$/.test(String(value))){const d=new Date(value+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===value?value:'';}const d=new Date(typeof value==='string'&&/^\d{10,13}$/.test(value)?Number(value):value);return Number.isFinite(+d)?shanghaiDate.format(d):'';}
+ const dd=(a,b)=>{const from=day(a),to=day(b);return from&&to?Math.round((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/864e5):0};
  const addDays=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
  const key=s=>String(s||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
  function clientSourceLookup(records) {
@@ -19,7 +20,7 @@
   }
   return record => (record.clientId ? byId.get(String(record.clientId)) : byName.get(key(record.clientName))) || '';
  }
- function matches(client,record){if(record.clientId&&client.id)return String(record.clientId)===String(client.id);return !!key(record.clientName)&&key(record.clientName)===key(client.company);}
+ function matches(client,record){if(record.clientId&&client.id)return String(record.clientId)===String(client.id);return !!key(record.clientName)&&key(record.clientName)===key(client.company)&&!allClients().some(other=>other.id!==client.id&&key(other.company)===key(client.company));}
  const allInquiries=()=>window.__ftwNoticeUser?.id===currentUser?.id&&typeof getAllInquiries==='function'?getAllInquiries():[];
  const allComms=()=>window.__crmCommDataOwner===currentUser?.id&&window.__ftwNoticeUser?.id===currentUser?.id?(window.getAllComms?.()||[]):[];
  const allOrders=()=>window.__crmCoreDataOwner===currentUser?.id&&window.__ftwNoticeUser?.id===currentUser?.id&&typeof orders!=='undefined'?orders:[];
@@ -89,8 +90,8 @@
   const clientOrders=allOrders().filter(order=>(order.clientId || unambiguous) && matches(c,order));
   const metrics=clientOrderMetrics(clientOrders,asOf);
   const annual=metrics.salesByYear[asOf.slice(0,4)];
-  const recent=lastContact(c),created=day(c.createdAt),phase=typeof phaseOf==='function'?phaseOf(c):(c.phase||'未补充'),grade=c.grade||c.level||(typeof gradeOf==='function'?gradeOf(c.stage):c.stage)||'';
-  return {i:c.id,raw:c,n:c.company||'未命名客户',k:c.country||'',ct:c.contactName||'',st:c.stage||'',ph:phase,src:c.source||'',o:ownerLabel(c),oid:c.owner||'__unassigned__',cr:created,lvl:grade==='-'?'':grade,avn:annual?.total||0,annualMissing:annual?.missing||0,...metrics,star:!!c.star,act:active.length,iqs:iq.filter(q=>['新询盘','已报价','等回复','谈判中'].includes(q.status||'新询盘')).map(inquiryDTO),lf:recent,nf:day(c.nextFollowUp),late:!!day(c.nextFollowUp)&&day(c.nextFollowUp)<=today(),newc:!!created&&dd(created,today())>=0&&dd(created,today())<=30,stale:!!(recent||created)&&dd(recent||created,today())>30,ph2:c.contactPhone||'',em:c.contactEmail||'',biz:firstValue(c,['mainBusiness','business','businessDescription','主营业务']),typ:firstValue(c,['customerType','type','客户类型']),buy:firstValue(c,['purchaseProducts','productInterest','采购产品']),reg:firstValue(c,['region','area','地区']),freq:firstValue(c,['followFrequency','followInterval','跟进频率'])};
+  const recent=lastContact(c),created=c.codeDatePending?'':day(c.createdAt),phase=typeof phaseOf==='function'?phaseOf(c):(c.phase||'未补充'),grade=c.grade||c.level||(typeof gradeOf==='function'?gradeOf(c.stage):c.stage)||'';
+  return {i:c.id,raw:c,n:c.company||'未命名客户',k:c.country||'',ct:c.contactName||'',st:c.stage||'',ph:phase,src:c.source||'',o:ownerLabel(c),oid:c.owner||'__unassigned__',cr:created,lvl:grade==='-'?'':grade,avn:annual?.total||0,annualMissing:annual?.missing||0,...metrics,star:!!c.star,act:active.length,iqs:active.map(inquiryDTO),lf:recent,nf:day(c.nextFollowUp),late:!!day(c.nextFollowUp)&&day(c.nextFollowUp)<=asOf,newc:!!created&&dd(created,asOf)>=0&&dd(created,asOf)<=30,stale:!!(recent||created)&&dd(recent||created,asOf)>30,ph2:c.contactPhone||'',em:c.contactEmail||'',biz:firstValue(c,['mainBusiness','business','businessDescription','主营业务']),typ:firstValue(c,['customerType','type','客户类型']),buy:firstValue(c,['purchaseProducts','productInterest','采购产品']),reg:firstValue(c,['region','area','地区']),freq:firstValue(c,['followFrequency','followInterval','跟进频率'])};
  }
  function inquiryDTO(q){const links=typeof inquiryLinkedRows==='function'?inquiryLinkedRows(q):{quotes:[],orders:[]};return {i:q.id,id:q.id,raw:q,c:typeof displayClientName==='function'?displayClientName(q):(q.clientName||q.contactName||'未命名客户'),k:q.country||'',src:q.source||'',d:day(q.receivedAt||q.createdAt),p:q.product||'',m:q.model||'',s:q.status||'新询盘',a:number(q.expectedAmount),hasAmount:number(q.expectedAmount)!=null,invalidAmount:q.expectedAmount!=null&&String(q.expectedAmount).trim()!==''&&number(q.expectedAmount)==null,cur:q.currency||'USD',o:ownerLabel(q),oid:q.owner||'__unassigned__',nf:day(q.nextFollowAt),lf:day(q.lastFollowAt),why:q.lastStageReason||'',nq:links.quotes.length,no:links.orders.length,links,cid:q.clientId||'',won:day(q.wonAt),sample:q.sampleStatus||q.sample||'',age:dd(q.receivedAt||q.createdAt,today())};}
  function csv(filename,headers,rows){const quote=v=>'"'+String(v??'').replace(/^[\s\u0000-\u001f]*[=+@-]/,m=>"'"+m).replace(/"/g,'""')+'"';const blob=new Blob(['\ufeff'+[headers,...rows].map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -149,5 +150,27 @@
   if(!numbersOnly)out+='<button '+attr+'="'+(page+1)+'" '+(page>=pages?'disabled':'')+' aria-label="下一页">›</button>';
   return out;
  }
- window.CRMPrototype={pageNav,h,ic,today,day,dd,addDays,key,matches,clientSourceLookup,allInquiries,allOrders,allClients,allComms,users:allUsersSafe,ownerLabel,logs,number,cny,fmtW,pct,lastContact,firstValue,clientDTO,inquiryDTO,csv,request,place,options,batch,monitor,wireShell,modalBusy};
+ // Data can arrive through several events in one frame. Only paint the active
+ // workspace. Mark inactive pages dirty and consume the latest data on entry.
+ // Local edits, filter actions and account cleanup still render synchronously.
+ function viewRefresh(view, paint){
+  const section=document.getElementById('view-'+view);
+  let dirty=false,frame=null;
+  function flush(){
+   frame=null;
+   if(!dirty||!section?.classList.contains('active'))return;
+   dirty=false;
+   paint();
+  }
+  function schedule(){
+   if(frame===null&&section?.classList.contains('active'))frame=requestAnimationFrame(flush);
+  }
+  document.addEventListener('ftw:view-activated',e=>{if(e.detail===view&&dirty)schedule()});
+  document.addEventListener('ftw:session-change',()=>{
+   if(frame!==null)cancelAnimationFrame(frame);
+   frame=null;dirty=false;
+  });
+  return ()=>{dirty=true;schedule()};
+ }
+ window.CRMPrototype={viewRefresh,pageNav,h,ic,today,day,dd,addDays,key,matches,clientSourceLookup,allInquiries,allOrders,allClients,allComms,users:allUsersSafe,ownerLabel,logs,number,cny,fmtW,pct,lastContact,firstValue,clientDTO,inquiryDTO,csv,request,place,options,batch,monitor,wireShell,modalBusy};
 })();

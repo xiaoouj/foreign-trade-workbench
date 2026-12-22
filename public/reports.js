@@ -27,6 +27,10 @@ const REPORT_SCHEMAS = {
   ] },
 };
 
+for (const schema of Object.values(REPORT_SCHEMAS)) {
+  schema.fields.unshift({k:'clientCode', label:'档案编号'});
+}
+
 let _repInited = false;
 let _repEntity = 'clients';
 let _repRows = [];
@@ -45,15 +49,21 @@ async function repLoad() {
   try {
     const rows = await api(repEntApi(_repEntity)).then((r) => r.json());
     _repRows = Array.isArray(rows) ? rows : [];
-    // 联系人需映射客户公司名
-    if (_repEntity === 'contacts') {
-      try { const cs = await api('/api/clients').then((r) => r.json()); _repClientsMap = {}; (cs || []).forEach((c) => { _repClientsMap[c.id] = c.company; }); } catch {}
+    const cs = _repEntity === 'clients' ? _repRows : await api('/api/clients').then(r => r.json());
+    const visible = Array.isArray(cs) ? cs : [];
+    _repClientsMap = Object.fromEntries(visible.map(c=>[c.id,c.company]));
+    const lookup = _repEntity === 'clients' ? r=>r : window.FTWClientCode.index(visible);
+    const codes = new Map();
+    for (const r of _repRows) {
+      const client = lookup(r);
+      codes.set(r,client);
+      r.clientCode = window.FTWClientCode.label(client);
     }
     const q = ($('#repFilter').value || '').trim().toLowerCase();
     if (q) {
       _repRows = _repRows.filter((r) => {
         const hay = [r.company, r.clientName, r.orderNo, r.country, r.name, r.product].filter(Boolean).join(' ').toLowerCase();
-        return hay.includes(q);
+        return hay.includes(q) || window.FTWClientCode.matches(codes.get(r), q);
       });
     }
     if (cnt) cnt.textContent = '共 ' + _repRows.length + ' 条';

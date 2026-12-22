@@ -3,29 +3,34 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="appearance.js?v=20261218ui2"></script>
   <title>外贸工作台 · 外贸工作台</title>
-  <link rel="stylesheet" href="styles.css?v=20261009prices1" />
-  <!-- 下拉检索增强（select → 可输入检索选项框）：combo.js 全局自动扫描，data-no-combo 可排除 -->
-  <link rel="stylesheet" href="combo.css?v=20260831a" />
-  <link rel="stylesheet" href="ui-layout.css?v=20261203ordereditor1" />
-  <link rel="stylesheet" href="calc.css?v=20260923b" />
-  <link rel="stylesheet" href="update-notice.css?v=20260921a" />
-  <link rel="stylesheet" href="analytics.css?v=20261112perf1" />
-  <link rel="stylesheet" href="crm-ui.css?v=20261202aiorder1" />
-  <link rel="stylesheet" href="audit.css?v=20261130audit1" />
-  <link rel="stylesheet" href="catalog.css?v=20261130deletegroups1">
-  <link rel="stylesheet" href="inquiry-intake.css?v=20261013mcp1">
-  <link rel="stylesheet" href="home.css?v=20261015home1" />
-  <link rel="stylesheet" href="client-workspace.css?v=20261205drawer1" />
-  <link rel="stylesheet" href="redesign.css?v=20261202aifab1" />
-<link rel="stylesheet" href="/dashboard.css?v=20261116dash2">
-<link rel="stylesheet" href="/analytics-redesign.css?v=20261128cv2">
-<link rel="stylesheet" href="/prodstats.css?v=20261130quotefunnel1">
-<link rel="stylesheet" href="/pager-fix.css?v=20261128pg1">
+  <link rel="stylesheet" href="styles.css?v=20261218ui1" />
+  <!-- 统一下拉菜单，data-no-combo 保留固定选项模式 -->
+  <link rel="stylesheet" href="combo.css?v=20261218ui5" />
+  <link rel="stylesheet" href="ui-layout.css?v=20261218ui1" />
+  <link rel="stylesheet" href="calc.css?v=20261218ui1" />
+  <link rel="stylesheet" href="update-notice.css?v=20261218ui1" />
+  <link rel="stylesheet" href="analytics.css?v=20261218ui1" />
+  <link rel="stylesheet" href="crm-ui.css?v=20261218ui1" />
+  <link rel="stylesheet" href="audit.css?v=20261218ui1" />
+  <link rel="stylesheet" href="catalog.css?v=20261218ui1">
+  <link rel="stylesheet" href="inquiry-intake.css?v=20261218ui1">
+  <link rel="stylesheet" href="home.css?v=20261218ui1" />
+  <link rel="stylesheet" href="client-workspace.css?v=20261218ui1" />
+  <link rel="stylesheet" href="redesign.css?v=20261218ui1" />
+<link rel="stylesheet" href="/dashboard.css?v=20261218ui1">
+<link rel="stylesheet" href="/analytics-redesign.css?v=20261218ui1">
+<link rel="stylesheet" href="/prodstats.css?v=20261218ui1">
+<link rel="stylesheet" href="/pager-fix.css?v=20261218ui1">
 <link rel="stylesheet" href="/design-shell.css?v=20261202aifab1">
-<link rel="stylesheet" href="/crm-prototypes.css?v=20261117crm1">
-<link rel="stylesheet" href="sales-workspace.css?v=20261202aifab1">
-  <link rel="stylesheet" href="tasks-board.css?v=20261119tasks1">
+<link rel="stylesheet" href="/crm-prototypes.css?v=20261218ui1">
+<link rel="stylesheet" href="sales-workspace.css?v=20261218ui1">
+  <link rel="stylesheet" href="tasks-board.css?v=20261218ui1">
+  <link rel="stylesheet" href="appearance.css?v=20261218ui4">
+  <link rel="stylesheet" href="crm-vis.css?v=20261219perf1">
+  <link rel="stylesheet" href="sidebar-brand.css?v=20261219brand1">
+  <script src="crm-vis.js?v=20261219viz1"></script>
 </head>
 <body>
   <!-- Sidebar icons: Lucide 6bc1373b3f3075fbcfea542ea5530fdbd6cb99b2; local SVG symbols, currentColor. License: /licenses/lucide.txt -->
@@ -133,7 +138,7 @@
   <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <span class="logo" aria-hidden="true">FT</span>
+      <span class="logo" id="ftwBrandLogo" aria-hidden="true">FT</span>
       <div>
         <div class="brand-title">外贸工作台</div>
         <div class="brand-sub">外贸业务工作台</div>
@@ -220,14 +225,17 @@
         <button class="tb-create" id="tbCreate" type="button">+ 新建</button>
         <div class="tb-search">
           <span class="tb-search-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></span>
-          <input id="globalSearch" placeholder="搜索客户 / 询盘 / 订单…" />
+          <input id="globalSearch" placeholder="搜档案编号、客户、询盘、订单…" />
         </div>
         <button class="tb-icon" id="tbRate" title="刷新汇率" aria-label="刷新汇率"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>
         <button type="button" class="flow-ai-context btn-ghost" id="flowAIContext" aria-label="AI 识别" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 3 2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg><span></span></button>
+        <button type="button" id="appearanceOpen" class="tb-icon" aria-label="界面外观" aria-controls="appearancePanel" aria-haspopup="dialog" aria-expanded="false"></button>
+        <button type="button" class="tb-icon" id="appearanceQuick" aria-label="切换明暗模式"></button>
         <button class="tb-bell" id="tbBell" title="提醒中心"><span class="bell-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 9a6 6 0 0 1 12 0c0 6 3 7 3 7H3s3-1 3-7M10 20h4"/></svg></span><span id="bellBadge" class="bell-badge hidden">0</span></button>
         <div class="tb-avatar" id="tbAvatar" title="账户">A</div>
       </div>
     </header>
+    <aside hidden id="appearancePanel" role="dialog" aria-label="界面外观"><header><strong>界面外观</strong><button type="button" data-appearance-close aria-label="关闭外观面板"></button></header><div class="appearance-options"></div></aside>
     <main>
     <!-- ============ 仪表盘 ============ -->
     <section id="view-dashboard" class="view active">
@@ -357,7 +365,7 @@
       <button role="tab" data-v="mine" aria-selected="false">我负责的</button>
       <button role="tab" data-v="star" aria-selected="false">星标</button>
     </div>
-    <label class="q" id="clp-qWrap"><span class="sr">搜索客户</span><svg class="i"><use href="#crmi-search"/></svg><input id="clientSearch" placeholder="公司、联系人、邮箱、国家、产品…" autocomplete="off"><button class="clr" type="button" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label>
+    <label class="q" id="clp-qWrap"><span class="sr">搜索客户</span><svg class="i"><use href="#crmi-search"/></svg><input id="clientSearch" aria-label="搜索客户或档案编号" placeholder="档案编号、公司、联系人、邮箱、国家、产品…" autocomplete="off"><button class="clr" type="button" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label>
     <div class="sel"><label class="sr" for="clp-fOwner">负责人</label><select data-no-combo id="clp-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div>
     <div class="fmore" id="clp-fmore">
       <button class="btn" id="clp-fmoreBtn" aria-expanded="false" aria-controls="clp-fpanel">更多筛选</button>
@@ -405,6 +413,7 @@
         <div class="frow"><label for="clp-fLv">客户级别</label><div class="sel"><select data-no-combo id="clp-fLv" name="lv"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
         <div class="frow"><label for="clp-fK">国家</label><div class="sel"><select data-no-combo id="clp-fK" name="k"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
         <div class="frow"><label for="clp-fSrc">客户来源</label><div class="sel"><select data-no-combo id="clp-fSrc" name="src"></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
+        <div class="frow"><label for="clp-fCode">档案编号</label><div class="sel"><select id="clp-fCode" name="code" data-no-combo><option value="">全部状态</option><option value="pending">待核对</option><option value="date">待确认日期</option><option value="country">待补国家</option><option value="issued">已发号</option></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
         <div class="frow"><label for="clp-fEmail">邮箱</label><div class="sel"><select data-no-combo id="clp-fEmail" name="email"><option value="">不限邮箱</option><option value="filled">已填写</option><option value="empty">未填写</option></select><svg class="i"><use href="#crmi-chev"/></svg></div></div>
       </div>
     </fieldset>
@@ -622,12 +631,12 @@
 
   <div class="g2">
     <section class="card" aria-labelledby="inqstats-mh">
-      <div class="card-h"><div><h2 id="inqstats-mh">月度询盘与成交</h2><div class="sub">点击柱子按月份筛选</div></div></div>
+      <div class="card-h"><div><h2 id="inqstats-mh">月度询盘与成交</h2><div class="sub">按收到日期统计，成交计入询盘收到的月份</div></div></div>
       <div class="mleg"><span><i style="background:#C9D0E3"></i>收到询盘</span><span><i style="background:var(--s-won)"></i>其中已成交</span></div>
       <div class="mchart" id="isbTrend"></div>
     </section>
     <section class="card" aria-labelledby="inqstats-sh">
-      <div class="card-h"><div><h2 id="inqstats-sh">阶段转化</h2><div class="sub">每瓣 = 一个阶段 · 颜色越深数量越多 · 点击筛选</div></div></div>
+      <div class="card-h"><div><h2 id="inqstats-sh">阶段分布与转化</h2><div class="sub">按当前阶段统计 · 点击筛选</div></div></div>
       <div class="cv" id="isbFunnel"></div>
     </section>
   </div>
@@ -653,7 +662,7 @@
 
   <section class="card" aria-labelledby="inqstats-dh">
     <div class="card-h"><div><h2 id="inqstats-dh">询盘明细与跟进提醒</h2><div class="sub">有提醒的排在前面 · 点表头排序</div></div>
-      <div class="r"><input class="dsearch" id="isbDetailSearch" type="search" placeholder="搜索客户或产品" aria-label="搜索客户或产品"></div></div>
+      <div class="r"><input class="dsearch" id="isbDetailSearch" type="search" placeholder="搜索客户、档案编号或产品" aria-label="搜索客户、档案编号或产品"></div></div>
     <div class="tbl-wrap" id="isbDetails"><table class="tbl" id="isbDetailTable"></table></div>
     <div class="pager" id="isbPager"></div>
   </section>
@@ -665,7 +674,7 @@
 
 <div class="head"><div><div class="eyebrow">Quotations</div><h2>报价管理</h2><p id="qsw-headSub"></p></div><div class="r"><button class="btn" id="qsw-exportBtn" aria-label="导出当前筛选为 CSV"></button><div class="menu-w"><button class="btn" id="qsw-moreBtn" aria-label="更多操作" aria-expanded="false" aria-controls="qsw-moreMenu"></button><div class="menu" id="qsw-moreMenu" role="menu"><button role="menuitem" data-action="columns">列设置</button><button role="menuitem" data-action="export">导出当前筛选 <small>CSV</small></button><button role="menuitem" data-action="batch-edit">批量编辑</button></div></div><button class="btn btn-pri" id="qsw-addBtn"></button></div></div>
 <section class="card kpis sales-kpis" id="qsw-kpis" aria-label="概况，点击可筛选"></section><section class="funnel" id="qsw-funnel" aria-label="按业务阶段筛选"></section><div class="attention-row" id="qsw-attention"></div>
-<div class="fbar" id="qsw-fbar"><label class="q" id="qsw-qWrap"><span class="sr">搜索</span><svg class="i"><use href="#crmi-search"/></svg><input id="qsw-q" placeholder="单号、客户、项目…" autocomplete="off"><button class="clr" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="qsw-fOwner">负责人</label><select data-no-combo id="qsw-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="qsw-fCur">币种</label><select data-no-combo id="qsw-fCur"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="fmore" id="qsw-fmore"><button class="btn" id="qsw-fmoreBtn" aria-expanded="false" aria-controls="qsw-fpanel">更多筛选</button></div><button class="btn btn-ghost reset" id="qsw-reset">重置</button><span class="count" id="qsw-count"></span></div>
+<div class="fbar" id="qsw-fbar"><label class="q" id="qsw-qWrap"><span class="sr">搜索</span><svg class="i"><use href="#crmi-search"/></svg><input id="qsw-q" placeholder="单号、客户、档案编号、项目…" autocomplete="off"><button class="clr" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="qsw-fOwner">负责人</label><select data-no-combo id="qsw-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="qsw-fCur">币种</label><select data-no-combo id="qsw-fCur"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="fmore" id="qsw-fmore"><button class="btn" id="qsw-fmoreBtn" aria-expanded="false" aria-controls="qsw-fpanel">更多筛选</button></div><button class="btn btn-ghost reset" id="qsw-reset">重置</button><span class="count" id="qsw-count"></span></div>
 <section class="card lst slst"><div class="card-h"><h2 id="qsw-lstTitle">报价管理列表</h2><span class="sub" id="qsw-lstSub"></span><div class="r"><div class="sel"><label class="sr" for="qsw-sortSel">排序</label><select data-no-combo id="qsw-sortSel"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="seg sm" id="qsw-viewSeg" aria-label="显示方式"><button data-view="table" aria-pressed="true" aria-label="表格"></button><button data-view="card" aria-pressed="false" aria-label="卡片"></button></div></div></div><div id="qsw-body"></div><div class="pager" id="qsw-pager"></div></section>
 <p class="footnote" id="qsw-footnote"></p><div class="dr-bg" id="qsw-drBg"></div><aside class="drawer" id="qsw-drawer" role="dialog" aria-modal="true" aria-labelledby="drTitle" aria-hidden="true" inert></aside><div class="fpanel" id="qsw-fpanel"></div><div class="batch" id="qsw-batch" aria-label="批量操作"></div></div>
 <div class="sales-legacy" hidden inert>
@@ -678,7 +687,7 @@
       </div>
       <section class="sales-card sales-quote-list">
         <div class="sales-tabs" id="qtStatusTabs" role="group" aria-label="报价状态"></div>
-        <div class="sales-filters"><input id="qtSearch" placeholder="搜索报价单号 / 客户 / 项目" aria-label="搜索报价" /><select id="qtStatusFilter" data-no-combo aria-label="报价状态"><option value="">全部状态</option><option>草稿</option><option>已发送</option><option>客户确认</option><option>客户拒绝</option><option>已过期</option><option>已转订单</option></select><select id="qtCurrencyFilter" data-no-combo aria-label="币种"><option value="">全部币种</option></select><label>报价日期<input id="qtDateFrom" type="date" aria-label="报价起始日期" /></label><label>至<input id="qtDateTo" type="date" aria-label="报价结束日期" /></label><button class="btn-ghost" id="qtReset">重置</button></div>
+        <div class="sales-filters"><input id="qtSearch" placeholder="搜索报价单号 / 客户 / 档案编号 / 项目" aria-label="搜索报价" /><select id="qtStatusFilter" data-no-combo aria-label="报价状态"><option value="">全部状态</option><option>草稿</option><option>已发送</option><option>客户确认</option><option>客户拒绝</option><option>已过期</option><option>已转订单</option></select><select id="qtCurrencyFilter" data-no-combo aria-label="币种"><option value="">全部币种</option></select><label>报价日期<input id="qtDateFrom" type="date" aria-label="报价起始日期" /></label><label>至<input id="qtDateTo" type="date" aria-label="报价结束日期" /></label><button class="btn-ghost" id="qtReset">重置</button></div>
         <div class="table-wrap"><table class="data-table sales-quote-table"><thead><tr><th data-col="quoteNo">报价单号</th><th data-col="clientName">客户</th><th data-col="amount">报价金额</th><th data-col="tradeTerms">贸易条款</th><th data-col="createdAt">报价日期</th><th data-col="status">状态</th><th data-col="revision">修改轮次</th><th data-col="owner">负责人</th><th data-col="projectName">项目</th><th data-col="ops">操作</th></tr></thead><tbody id="legacyQtBody"></tbody></table></div>
         <div class="table-footer"><span class="muted" id="qtMeta"></span><label class="qt-page-size">每页 <select id="qtPageSize" data-no-combo aria-label="每页报价条数"><option value="10">10 条</option><option value="20">20 条</option><option value="50">50 条</option></select></label><span class="muted" id="qtFootMeta"></span><div class="pagination" id="qtPagination"></div></div>
       </section>
@@ -694,7 +703,7 @@
 
 <div class="head"><div><div class="eyebrow">Orders</div><h2>订单数据</h2><p id="osw-headSub"></p></div><div class="r"><button class="btn" id="osw-exportBtn" aria-label="导出当前筛选为 CSV"></button><div class="menu-w"><button class="btn" id="osw-moreBtn" aria-label="更多操作" aria-expanded="false" aria-controls="osw-moreMenu"></button><div class="menu" id="osw-moreMenu" role="menu"><button role="menuitem" data-action="batch-edit">批量编辑</button><button role="menuitem" data-action="batch-delete">批量删除</button><button role="menuitem" data-action="columns">列设置</button><button role="menuitem" data-action="export">导出当前筛选 <small>CSV</small></button></div></div><button class="btn btn-pri" id="osw-addBtn"></button></div></div>
 <section class="card kpis sales-kpis" id="osw-kpis" aria-label="概况，点击可筛选"></section><section class="funnel" id="osw-funnel" aria-label="按业务阶段筛选"></section><div class="attention-row" id="osw-attention"></div>
-<div class="fbar" id="osw-fbar"><label class="q" id="osw-qWrap"><span class="sr">搜索</span><svg class="i"><use href="#crmi-search"/></svg><input id="osw-q" placeholder="单号、客户、项目…" autocomplete="off"><button class="clr" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="osw-fOwner">负责人</label><select data-no-combo id="osw-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="osw-fCur">币种</label><select data-no-combo id="osw-fCur"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="fmore" id="osw-fmore"><button class="btn" id="osw-fmoreBtn" aria-expanded="false" aria-controls="osw-fpanel">更多筛选</button></div><button class="btn btn-ghost reset" id="osw-reset">重置</button><span class="count" id="osw-count"></span></div>
+<div class="fbar" id="osw-fbar"><label class="q" id="osw-qWrap"><span class="sr">搜索</span><svg class="i"><use href="#crmi-search"/></svg><input id="osw-q" placeholder="单号、客户、档案编号、项目…" autocomplete="off"><button class="clr" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="osw-fOwner">负责人</label><select data-no-combo id="osw-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="osw-fCur">币种</label><select data-no-combo id="osw-fCur"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="fmore" id="osw-fmore"><button class="btn" id="osw-fmoreBtn" aria-expanded="false" aria-controls="osw-fpanel">更多筛选</button></div><button class="btn btn-ghost reset" id="osw-reset">重置</button><span class="count" id="osw-count"></span></div>
 <section class="card lst slst"><div class="card-h"><h2 id="osw-lstTitle">订单数据列表</h2><span class="sub" id="osw-lstSub"></span><div class="r"><div class="sel"><label class="sr" for="osw-sortSel">排序</label><select data-no-combo id="osw-sortSel"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="seg sm" id="osw-viewSeg" aria-label="显示方式"><button data-view="table" aria-pressed="true" aria-label="表格"></button><button data-view="card" aria-pressed="false" aria-label="卡片"></button></div></div></div><div id="osw-body"></div><div class="pager" id="osw-pager"></div></section>
 <p class="footnote" id="osw-footnote"></p><div class="dr-bg" id="osw-drBg"></div><aside class="drawer" id="osw-drawer" role="dialog" aria-modal="true" aria-labelledby="drTitle" aria-hidden="true" inert></aside><div class="fpanel" id="osw-fpanel"></div><div class="batch" id="osw-batch" aria-label="批量操作"></div></div>
 <div class="sales-legacy" hidden inert>
@@ -846,7 +855,7 @@
       <button role="tab" data-v="board" data-subtab="board" class="subtab active" aria-selected="true">看板</button>
       <button role="tab" data-v="list" data-subtab="list" class="subtab" aria-selected="false">清单</button>
     </div>
-    <label class="q" id="eqp-qWrap"><span class="sr">搜索询盘</span><svg class="i"><use href="#crmi-search"/></svg><input id="inqSearch" placeholder="客户、产品、国家…" autocomplete="off"><button class="clr" type="button" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label>
+    <label class="q" id="eqp-qWrap"><span class="sr">搜索询盘</span><svg class="i"><use href="#crmi-search"/></svg><input id="inqSearch" placeholder="客户、档案编号、产品、国家…" autocomplete="off"><button class="clr" type="button" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label>
     <div class="sel"><label class="sr" for="eqp-fOwner">负责人</label><select data-no-combo id="eqp-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div>
     <div class="sel"><label class="sr" for="eqp-fFl">跟进</label><select data-no-combo id="eqp-fFl">
       <option value="">全部跟进状态</option><option value="due">跟进到期 / 逾期</option><option value="none">未安排跟进</option><option value="old">超 30 天未推进</option><option value="nolink">未关联报价</option>
@@ -1149,7 +1158,7 @@
           </div>
 
             <div class="party-block">
-            <div class="party-title">买方 (Buyer)</div><div class="field full"><label>选择客户（输入名称搜索）</label><select id="d_client"><option value="">— 手动输入 —</option></select><small class="muted">选择后带入客户档案，本单修改不影响原档案。</small></div>
+            <div class="party-title">买方 (Buyer)</div><div class="field full"><label>选择客户（输入名称或档案编号搜索）</label><select id="d_client"><option value="">— 手动输入 —</option></select><small class="muted">选择后带入客户档案，本单修改不影响原档案。</small></div>
             <div class="form-grid">
               <div class="field full"><label>公司名称</label><input id="b_name" /></div>
               <div class="field"><label>国家</label><input id="b_country" /></div>
@@ -1225,7 +1234,7 @@
     <section id="view-shipments" class="view">
       <div class="panel-head row">
         <h2>出货 / 物流</h2>
-        <div class="row-right"><button id="shipAdd" class="btn-primary">+ 新增出货</button></div>
+        <div class="row-right"><input type="search" class="search" id="shipClientSearch" placeholder="档案编号、客户、单号" aria-label="出货按档案编号、客户或单号筛选"><button class="btn-ghost" hidden id="freightHistory">历史运费</button><button id="shipAdd" class="btn-primary">+ 新增出货</button></div>
       </div>
       <div class="table-wrap">
         <table class="data-table">
@@ -1253,7 +1262,7 @@
     <section id="view-finance" class="view">
       <div class="panel-head row">
         <h2>财务汇总（应收 / 应付）</h2>
-        <div class="row-right"><button id="finAdd" class="btn-primary">+ 新增记录</button></div>
+        <div class="row-right"><input type="search" class="search" id="finClientSearch" placeholder="档案编号、客户、单号" aria-label="财务按档案编号、客户或单号筛选"><button class="btn-ghost" hidden id="freightPay">货代应付</button><button id="finAdd" class="btn-primary">+ 新增记录</button></div>
       </div>
       <div class="stats stats-4" id="finSummary"></div>
       <div class="card" style="margin-top:14px">
@@ -1327,7 +1336,7 @@
 <div class="crm-prototype sales-prototype tasks-prototype" id="live-tasks">
 <div class="head"><div><div class="eyebrow">Tasks &amp; Calendar</div><h2>任务日历</h2><p id="tk-headSub"></p></div><div class="r"><button class="btn btn-pri" id="tk-addBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#crmi-plus"/></svg>新建任务</button></div></div>
 <div class="attention-row" id="tk-attention" aria-label="快速筛选"></div>
-<div class="fbar" id="tk-fbar"><div class="seg" id="tk-viewSeg" role="tablist" aria-label="视图"><button type="button" role="tab" data-view="board" aria-selected="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#crmi-board"/></svg>看板</button><button type="button" role="tab" data-view="calendar" aria-selected="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#crmi-cal"/></svg>日历</button></div><label class="q" id="tk-qWrap"><span class="sr">搜索任务</span><svg class="i"><use href="#crmi-search"/></svg><input id="tk-q" placeholder="任务标题、关联客户…" autocomplete="off"><button class="clr" type="button" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="tk-fType">类型</label><select data-no-combo id="tk-fType"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="tk-fOwner">负责人</label><select data-no-combo id="tk-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><button class="btn btn-ghost reset" id="tk-reset" type="button">重置</button><span class="count" id="tk-count"></span></div>
+<div class="fbar" id="tk-fbar"><div class="seg" id="tk-viewSeg" role="tablist" aria-label="视图"><button type="button" role="tab" data-view="board" aria-selected="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#crmi-board"/></svg>看板</button><button type="button" role="tab" data-view="calendar" aria-selected="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#crmi-cal"/></svg>日历</button></div><label class="q" id="tk-qWrap"><span class="sr">搜索任务</span><svg class="i"><use href="#crmi-search"/></svg><input id="tk-q" placeholder="任务、客户、档案编号…" autocomplete="off"><button class="clr" type="button" aria-label="清除搜索"><svg class="i"><use href="#crmi-x"/></svg></button></label><div class="sel"><label class="sr" for="tk-fType">类型</label><select data-no-combo id="tk-fType"></select><svg class="i"><use href="#crmi-chev"/></svg></div><div class="sel"><label class="sr" for="tk-fOwner">负责人</label><select data-no-combo id="tk-fOwner"></select><svg class="i"><use href="#crmi-chev"/></svg></div><button class="btn btn-ghost reset" id="tk-reset" type="button">重置</button><span class="count" id="tk-count"></span></div>
 <section class="tk-board" id="tk-board" aria-label="任务看板"></section>
 <section class="card tk-cal" id="tk-cal" aria-label="任务日历" hidden></section>
 </div>
@@ -1349,7 +1358,7 @@
               <option value="contacts">联系人</option>
             </select>
           </label>
-          <label>筛选（关键字，选填）<input id="repFilter" placeholder="如客户名 / 订单号 / 国家" /></label>
+          <label>筛选（关键字，选填）<input id="repFilter" placeholder="如档案编号 / 客户名 / 订单号 / 国家" /></label>
           <button class="btn-mini" id="repLoad">查询</button>
           <span class="muted" id="repCount"></span>
         </div>
@@ -1432,52 +1441,55 @@
     <div class="cDrawer-body" id="clientDrawerBody"></div>
   </aside>
 
-  <script src="home.js?v=20261128dates1"></script>
+  <script src="home.js?v=20261219perf1"></script>
+  <script src="client-code.js?v=20261218kh1"></script>
   <script src="country.js?v=20261205country1"></script>
-  <script src="crm-prototype-common.js?v=20261205drawer1"></script>
-  <script src="client-workspace.js?v=20261205country1"></script>
+  <script src="crm-prototype-common.js?v=20261219perf1"></script>
+  <script src="client-workspace.js?v=20261219perf1"></script>
   <script src="client-dedup.js?v=20261202aiorder1"></script>
   <script src="order-workflow.js?v=20261202aiorder1"></script>
-  <script src="sales-workspace.js?v=20261202aiorder1"></script>
-  <script src="order-analysis.js?v=20261202ordercats1"></script>
-  <script src="app.js?v=20261208perf1"></script>
-  <script src="sales-detail.js?v=20261202aiorder1"></script>
-  <script src="docs.js?v=20260929sales1"></script>
-  <script src="inquiry-links.js?v=20261203ordereditor1"></script>
-  <script src="quotations.js?v=20261128orderno1"></script>
-  <script src="inquiry.js?v=20261117crm1"></script>
-  <script src="inquiry-intake.js?v=20261013mcp1"></script>
-  <script src="inquiry-workspace.js?v=20261202aifab1"></script>
+  <script src="sales-workspace.js?v=freight1-20261219perf1"></script>
+  <script src="order-analysis.js?v=20261211docno2"></script>
+  <script src="sidebar-brand.js?v=20261219brand1"></script>
+  <script src="app.js?v=freight1-20261219perf1"></script>
+  <script src="sales-detail.js?v=freight1-20261218kh1"></script>
+  <script src="docs.js?v=20261218kh1"></script>
+  <script src="inquiry-links.js?v=20261219perf1"></script>
+  <script src="quotations.js?v=20261219perf1"></script>
+  <script src="inquiry.js?v=20261219perf1"></script>
+  <script src="inquiry-intake.js?v=20261218kh1"></script>
+  <script src="inquiry-workspace.js?v=20261219perf1"></script>
   <script src="emails.js?v=20260914sort"></script>
   <script src="product-taxonomy.js?v=20261130deletegroups1"></script>
   <script src="order-products.js?v=20261202orderfees1"></script>
   <script src="products.js?v=20261203catalogfast1"></script>
   <script src="catalog-drawer.js?v=20261130catalogcny1"></script>
 <script src="quote-history.js?v=20261008b"></script>
-  <script src="ops.js?v=20261130orderfx1"></script>
+  <script src="freight-ui.js?v=1"></script>
+  <script src="ops.js?v=freight1-20261219perf1"></script>
   <script src="comms.js?v=20261208perf1"></script>
-  <script src="performance-viz.js?v=20261116dash2"></script>
+  <script src="performance-viz.js?v=20261219viz1"></script>
   <script src="analysis-pdf.js?v=20261201pdf1"></script>
-  <script src="performance.js?v=20261201pdf1"></script>
-  <script src="ai.js?v=20261208perf1"></script>
+  <script src="performance.js?v=20261219perf1"></script>
+  <script src="ai.js?v=20261218kh1"></script>
   <script src="calc.js?v=20260923b"></script>
-  <script src="settings.js?v=20261202ordercats1"></script>
+  <script src="settings.js?v=20261219brand1"></script>
   <script src="audit.js?v=20261202ordercats1"></script>
-  <script src="tasks.js?v=20261120nav1"></script>
+  <script src="tasks.js?v=20261218kh1"></script>
   <script src="contacts.js?v=20261205drawer1"></script>
-  <script src="reports.js?v=20260810g"></script>
-  <script src="inqstats.js?v=20261201pdf1"></script>
-  <script src="prodstats.js?v=20261202ordercats1"></script>
+  <script src="reports.js?v=20261218kh1"></script>
+  <script src="inqstats.js?v=20261219perf1"></script>
+  <script src="prodstats.js?v=20261219viz1"></script>
   <script src="chatlog.js?v=20260914sort"></script>
   <script src="wa.js?v=20260914b"></script>
   <script src="reminders.js?v=20260921d"></script>
   <script src="knowledge.js?v=20261008b"></script>
   <script src="crm-import.js?v=20261208perf1"></script>
-  <script src="combo.js?v=20261205country1"></script>
+  <script src="combo.js?v=20261218ui5"></script>
   <script src="ui-layout.js?v=20261116dash2"></script>
   <script src="data-status.js?v=20260914a"></script>
   <script src="idle-refresh.js?v=20260921a"></script>
   <script src="update-notice.js?v=20260921d"></script>
-  <script src="redesign.js?v=20261202aifab1"></script>
+  <script src="redesign.js?v=20261218kh1"></script>
 </body>
 </html>

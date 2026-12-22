@@ -52,7 +52,7 @@ $('#perfEditTarget').onclick=()=>{
 // View structure and component geometry follow prototype/performance.html.
 let perfDealFilter='all';
 function renderPerformance(){
- if(!$('#perfDate')?.value)return;
+ if(!$('#view-performance')?.classList.contains('active')||!$('#perfDate')?.value)return;
  const months=periodMonths(perfPeriod),set=new Set(months),target=periodTarget(),deals=combinedDeals(),list=deals.filter(o=>set.has(o.month)),actual=list.reduce((n,o)=>n+(o.cny||0),0),rate=target?actual/target*100:0;
  $$('#view-performance [data-period]').forEach(b=>{b.classList.toggle('active',b.dataset.period===perfPeriod);b.setAttribute('aria-pressed',String(b.dataset.period===perfPeriod));});
  $('#perfEditTarget').disabled=!perfTargetReady||!salesConfig.canEdit;
@@ -118,18 +118,7 @@ function renderPerfDetails(list,deals){
 function renderMonthlyChart(){renderPerfTrendCharts();}
 function renderFunnel(){renderPerfInquiryDistribution();}
 
-function barH(items, key) {
-  if (!items.length) return '<div class="empty">暂无数据</div>';
-  const max = Math.max(...items.map((x) => x[key]));
-  return items.map((it) => {
-    const pct = max ? Math.round((it[key] / max) * 100) : 0;
-    return `<div class="bar-row">
-      <span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span>
-      <span class="bar"><i style="width:${pct}%"></i></span>
-      <span class="v">${typeof it[key] === 'number' && it[key] > 1000 ? fmtMoney(it[key]) : it[key]}</span>
-    </div>`;
-  }).join('');
-}
+
 
 
 function performanceReport() {
@@ -209,7 +198,7 @@ $('#pfStatusWeek').onchange=()=>renderPerfStatus(periodMonths(perfPeriod));
 $('#perfLarge').oninput=renderPerformance;
 $$('#view-performance [data-period]').forEach(b=>b.onclick=()=>{$$('#view-performance [data-period]').forEach(x=>x.classList.toggle('active',x===b));perfPeriod=b.dataset.period;renderPerformance();});
 window.loadSales=()=>{refreshPerfOwners();return loadPerfSales();};
-window.addEventListener('ftw:dataReady',()=>{refreshPerfOwners();if(perfCompany())loadPerfSales();else renderPerformance();});
-['ftw:inquiriesChanged'].forEach(e=>window.addEventListener(e,()=>{refreshPerfOwners();renderPerformance();}));
+window.addEventListener('ftw:dataReady',()=>{if(!$('#view-performance')?.classList.contains('active'))return;refreshPerfOwners();if(perfCompany())loadPerfSales();else renderPerformance();});
+['ftw:inquiriesChanged'].forEach(e=>window.addEventListener(e,()=>{if(!$('#view-performance')?.classList.contains('active'))return;refreshPerfOwners();renderPerformance();}));
 window.addEventListener('ftw:orderExchangeReady',()=>{if(perfCompanySummaryOnly())loadPerfSales();else renderPerformance();});
 window.onViewActivated=((orig)=>function(view){orig?.(view);if(view==='performance'){refreshPerfOwners();renderPerformance();}})(window.onViewActivated);
