@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D 装柜 · 外贸工作台</title>
+<link rel="stylesheet" href="preview.css?v=20261222load1">
+<link rel="stylesheet" href="overview.css?v=20261222load1">
+<link rel="stylesheet" href="studio.css?v=20261222load1">
+</head>
+<body>
+<header id="workHeader"></header>
+<main id="workMain" class="wrap">
+  <div class="intro">
+    <div class="heading"><h1 id="job">3D 装柜</h1><div class="sub" id="summary"></div></div>
+    <div class="tools">
+      <button id="reset" class="bare"><i data-i="plus"></i>新方案</button>
+      <label class="selectBox"><i data-i="container"></i><select id="cabin" aria-label="选择柜型">
+        <option value="20GP">20GP 小柜</option><option value="40GP">40GP 平柜</option>
+        <option value="40HQ" selected>40HQ 高柜</option><option value="45HQ">45HQ 超高柜</option>
+      <option value="custom">自定义</option></select><i data-i="down"></i></label>
+      <button id="containerSettings" title="修改内尺寸、柜门、载重和预留">柜体设置</button>
+      <button id="history"><i data-i="history"></i>历史记录</button>
+      <button id="savePlan" class="primary"><i data-i="save"></i>保存方案</button>
+    </div>
+  </div>
+  <div id="context" hidden><span id="scope"></span><button type="button" class="bare" id="related">查看关联记录</button><button type="button" class="bare" id="unlink">取消关联</button></div>
+  <div class="workspace">
+    <section class="stage card" id="stage" aria-label="装柜预览">
+      <div class="stageHeader">
+        <h2>装载预览</h2><div id="binPick"></div><span class="grow"></span>
+        <button id="copyPlan" class="bare">复制结果</button>
+        <div id="cams" class="segments" aria-label="视角">
+          <button data-cam="orbit" aria-pressed="true"><i data-i="cube"></i>立体</button>
+          <button data-cam="top" aria-pressed="false">俯视</button>
+          <button data-cam="side" aria-pressed="false">侧视</button>
+        </div>
+        <button class="iconBtn" id="expand" aria-label="放大预览" title="放大预览"><i data-i="expand"></i></button>
+        <button class="primary" id="planOverview" title="查看整个计划的三种视图"><i data-i="overview"></i>计划全览</button>
+      </div>
+      <div id="plot">
+        <canvas id="canvas" tabindex="0" aria-label="集装箱三维装载图。方向键旋转，加减键缩放，Home 键复位。"></canvas>
+        <div class="helper"><i data-i="drag"></i>拖动旋转 · 滚轮缩放</div>
+        <div class="zoom">
+          <button id="less" aria-label="缩小" title="缩小"><i data-i="minus"></i></button>
+          <button id="home" aria-label="复位视角" title="复位视角"><i data-i="frame"></i></button>
+          <button id="more" aria-label="放大" title="放大"><i data-i="plus"></i></button>
+        </div>
+        <output id="ruler" aria-live="off"><i data-i="spare"></i><span>柜门余量</span><b id="distance"></b></output>
+        <div id="tip" hidden></div>
+      </div>
+      <div class="player">
+        <button id="play" title="逐件回放" aria-label="逐件回放"><i data-i="play"></i></button>
+        <button id="prev" class="bare" aria-label="上一件" title="上一件"><i data-i="prev"></i></button>
+        <input id="steps" type="range" min="0" max="55" value="55" aria-label="装入件数">
+        <button id="next" class="bare" aria-label="下一件" title="下一件"><i data-i="next"></i></button>
+        <span id="count"></span><button id="full" class="bare small" title="显示本柜全部货物">看全柜</button>
+      </div>
+      <div id="legend" aria-label="按货物高亮"></div>
+    </section>
+    <aside class="card config">
+      <h2>装柜方式</h2>
+      <div class="modes" role="group" aria-label="装柜方式">
+        <button data-mode="normal" aria-pressed="true"><span class="symbol"></span><span><b>普通装柜</b><small>从柜内端逐排向柜门推进</small></span><i class="radio"></i></button>
+        <button data-mode="group" aria-pressed="false"><span class="symbol"></span><span><b>同类集中</b><small>优先把同类货物放在一起</small></span><i class="radio"></i></button>
+        <button data-mode="flat"><span class="symbol"></span><span><b>平铺装柜</b><small>先铺满柜底，再向上叠放</small></span><i class="radio"></i></button>
+      </div>
+      <section class="option" id="normal">
+        <div class="optTitle"><h3>装载顺序</h3><i data-i="arrow"></i></div>
+        <div class="ruleText">从柜内端向柜门装，允许把同一类货分开放，优先填补空位。</div>
+        <div class="miniReport" id="stackReport"></div>
+      </section>
+      <section class="option" id="group" hidden>
+        <div class="optTitle"><h3>归类方式</h3><span id="zoneCount"></span></div>
+        <div id="groupTabs" class="segments">
+          <button data-group="auto" aria-pressed="true"><i data-i="spark"></i>按货名</button>
+          <button data-group="manual" aria-pressed="false"><i data-i="edit"></i>手动分组</button>
+        </div>
+        <div class="note" id="groupNote"></div>
+        <div id="matches" aria-label="点击高亮本柜的同类货物"></div>
+      </section>
+      <section class="option" id="flat" hidden>
+        <div class="optTitle"><h3>纵向间距</h3><b id="gapValue"></b></div>
+        <input type="range" id="gap" min="0" step="0.1" value="0" max="30" aria-label="纵向间距（厘米）">
+        <div id="gapEnds"><span>紧排</span><span id="gapMax"></span></div>
+        <div class="segments" id="gapTabs">
+          <button data-ratio="0">紧密</button><button data-ratio="0.5">适中</button>
+          <button data-ratio="1">最大间距</button>
+        </div>
+        <div id="gapResult" class="miniReport"></div>
+        <div class="note" id="gapNote"></div>
+      </section>
+    </aside>
+    <section class="card kpis" id="metrics" aria-live="polite"></section>
+    <section class="card manifest" id="editor">
+      <div class="bar"><h2>货物清单</h2><span class="muted" id="sheetSummary"></span>
+        <span class="grow"></span><span class="live" id="editState" role="status">修改后自动试算</span>
+        <button class="primary" id="addCargo"><i data-i="plus"></i>添加货物</button>
+      </div>
+      <div class="err" id="cargoError" role="alert" hidden></div>
+      <div id="gridScroll">
+        <div class="editGrid editHead" aria-hidden="true">
+          <span>货物名称</span><span class="category">分组名称</span><span>包装类型</span>
+          <span class="sizeHead">长 × 宽 × 高（cm）</span><span>总件数</span><span>单重（kg）</span>
+          <span>摆放要求</span><span title="开启后可设置层数，留空或填 0 自动计算">允许叠放 · 层数</span><span>本柜最高叠放</span><span>本柜件数 / kg</span><span></span>
+        </div>
+        <div id="cargoRows"></div>
+      </div>
+      <div class="foot"><span id="packNote"></span><span id="summaryBottom"></span></div>
+    </section>
+  </div>
+  <footer><i data-i="info"></i><span>请在离开前保存方案。叠放按同规格货物、柜内高度和整柜载重估算，未校验单件抗压能力，装柜前请复核门洞、搬运空间、承重和固定条件。</span></footer>
+</main>
+<div id="overview" hidden>
+  <div class="sheetNav">
+    <div class="wrap">
+      <button id="returnWork" class="bare"><i data-i="back"></i>返回编辑</button>
+      <strong>计划全览</strong><span class="grow"></span>
+      <button id="tags" aria-pressed="true" title="显示或隐藏货物引线"><i data-i="tag"></i>货物标签</button>
+      <button id="printPlan"><i data-i="print"></i>打印 / PDF</button>
+      <button id="saveHere" class="primary"><i data-i="save"></i>保存方案</button>
+      <button id="editSaved" class="primary" hidden><i data-i="edit"></i>载入编辑</button>
+    </div>
+  </div>
+  <main class="wrap sheetMain">
+    <div class="sheetTitle">
+      <div><h1 id="ovTitle" tabindex="-1"></h1><div id="ovInfo"></div></div>
+      <div class="sheetTools"><span id="statusHere"></span><label id="jumpLabel" hidden>定位到<select id="jumpBin" aria-label="定位到柜号"></select></label></div>
+    </div>
+    <p id="missing" class="err" hidden></p><div id="sheets"></div>
+  </main>
+</div>
+<dialog id="snapshotView" aria-labelledby="replayTitle">
+  <div class="modalHeader"><h2 id="replayTitle">装载回放</h2><button type="button" class="bare" data-close aria-label="关闭回放"><i data-i="close"></i></button></div>
+  <div id="replayPlot">
+    <canvas id="replayCanvas" tabindex="0" aria-label="拖动旋转，滚轮缩放"></canvas>
+    <div class="zoom"><button id="replayHome" title="复位视角" aria-label="复位视角"><i data-i="frame"></i></button></div>
+    <output id="replayRuler">柜门余量 <b id="replayDistance"></b></output>
+    <div id="replayTip" hidden></div>
+  </div>
+  <div class="player">
+    <button id="replayGo" title="播放或暂停" aria-label="播放或暂停"><i data-i="play"></i></button>
+    <button id="replayPrev" class="bare" aria-label="回放上一件"><i data-i="prev"></i></button>
+    <input id="replayRange" type="range" min="0" step="1" aria-label="查看已装件数">
+    <button id="replayNext" class="bare" aria-label="回放下一件"><i data-i="next"></i></button>
+    <span id="replayCount"></span>
+  </div>
+</dialog>
+<dialog id="saveDialog" aria-labelledby="saveTitle">
+  <form id="saveForm">
+    <div class="modalHeader"><h2 id="saveTitle">保存装柜方案</h2><button type="button" class="bare" data-close aria-label="关闭"><i data-i="close"></i></button></div>
+    <div class="modalBody fields">
+      <label class="field">方案名称<input id="planName" type="text" maxlength="120" autocomplete="off"></label>
+      <label class="field">保存方式<select id="linkMode"><option value="standalone">独立保存</option><option value="order">关联订单</option><option value="quote">关联报价单</option></select></label>
+      <div id="linkChooser" class="fields" hidden>
+        <label class="field"><input id="sourceSearch" type="search" placeholder="搜索单号、客户或项目" aria-label="搜索关联单据"></label>
+        <label class="field"><span id="docKind">选择单据</span><select id="source"></select></label>
+      </div>
+      <p id="saveDescription" class="note"></p>
+      <div id="saveFail" role="alert" class="err"></div>
+    </div>
+    <div class="modalFooter"><button type="button" data-close>取消</button><button id="confirmSave" class="primary" type="submit">保存方案</button></div>
+  </form>
+</dialog>
+<dialog id="recordsDialog" aria-labelledby="recordsHeading">
+  <div class="modalHeader"><h2 id="recordsHeading">历史装柜记录</h2><button class="bare" data-close aria-label="关闭"><i data-i="close"></i></button></div>
+  <div class="modalBody">
+    <div class="recordSearch"><label class="field"><select id="filterRecord" aria-label="筛选方案"><option value="all">全部方案</option><option value="standalone">独立方案</option><option value="order">关联订单</option><option value="quote">关联报价单</option><option id="currentFilter" value="current" hidden>当前单据</option></select></label>
+    <label class="field"><input id="recordSearch" type="search" aria-label="搜索装柜记录" placeholder="搜索名称、单号、客户或项目"></label></div>
+    <div id="recordList" aria-live="polite"></div>
+    <p class="note">打开记录会显示保存时的排布。载入编辑后可以另存一份，原记录会保留。</p>
+  </div>
+</dialog>
+<dialog id="replaceDialog" aria-labelledby="replaceHeading">
+  <div class="modalHeader"><h2 id="replaceHeading">载入这份方案继续编辑？</h2></div>
+  <div class="modalBody"><p id="replaceNote"></p><div id="replaceFail" class="err" role="alert"></div></div>
+  <div class="modalFooter"><button data-close>取消</button><button class="primary" id="loadSaved">载入编辑</button></div>
+</dialog>
+<dialog id="resetModal" aria-labelledby="resTitle">
+  <div class="modalHeader"><h2 id="resTitle">新建装柜方案</h2></div>
+  <div class="modalBody"><p>当前未保存的改动将被清除。已保存的方案不受影响。</p>
+    <label class="field">初始清单<select id="initialItems"><option value="original">单项货物</option><option value="packages">包装示例 · 木箱、托盘和圆柱</option></select></label>
+  </div>
+  <div class="modalFooter"><button data-close>取消</button><button id="confirmReset" class="primary">新建方案</button></div>
+</dialog>
+<dialog id="cabDialog" aria-labelledby="cabTitle">
+  <form id="cabForm"><div class="modalHeader"><h2 id="cabTitle">柜体设置</h2><button type="button" class="bare" data-close aria-label="关闭"><i data-i="close"></i></button></div>
+  <div class="modalBody">
+    <div class="cabFields"><label class="field">内长（cm）<input type="number" name="l" min="0.01" step="any" required></label>
+<label class="field">内宽（cm）<input type="number" name="w" min="0.01" step="any" required></label>
+<label class="field">内高（cm）<input type="number" name="h" min="0.01" step="any" required></label>
+<label class="field">柜门宽（cm）<input type="number" name="doorW" min="0" step="any" ></label>
+<label class="field">柜门高（cm）<input type="number" name="doorH" min="0" step="any" ></label>
+<label class="field">各方向预留（cm）<input type="number" name="margin" min="0" step="any" ></label>
+<label class="field">最大载重（kg）<input type="number" name="maxWeight" min="0" step="any" ></label></div>
+    <p class="note">门宽、门高同时留空时按柜内宽高计算。预留从柜长、宽、高及柜门宽高各扣一次。最大载重填 0 表示不限重。</p><div id="cabError" role="alert" class="err"></div>
+  </div>
+  <div class="modalFooter"><button type="button" data-close>取消</button><button class="primary" type="submit">应用设置</button></div></form>
+</dialog>
+<div id="message" role="status" hidden></div>
+<script type="module" src="studio.js?v=20261222load1"></script>
+</body></html>

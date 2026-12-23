@@ -93,8 +93,10 @@ function renderSalesOrder(){
       <section class="sales-card" ${!['overview','shipments'].includes(salesOrderTab)?'hidden':''}><h3>交付信息</h3><dl class="sales-info"><dt>计划交期</dt><dd>${esc(o.deliveryDate||'未填写')}</dd><dt>国家 / 地区</dt><dd>${esc(o.country||client?.country||'未填写')}</dd><dt>负责人</dt><dd>${esc(o.ownerName||'未分配')}</dd><dt>商机阶段</dt><dd>${esc(o.stage||'未填写')}</dd></dl>${shipmentHtml}<button class="sales-link" id="salesShipmentAdd">＋ 登记出货</button></section>
       <section class="sales-card" ${!['overview','documents'].includes(salesOrderTab)?'hidden':''}><h3>相关单证</h3>${[['pi','形式发票（PI）'],['ci','商业发票（CI）'],['packing','装箱单（PL）']].map(([type,label])=>`<div class="sales-doc-row"><span>${label}</span><button class="btn-ghost" data-order-doc="${type}">生成 / 预览</button></div>`).join('')}<p class="muted">带入本订单资料，在单证页核对后导出。</p></section>
       <section class="sales-card sales-payment" ${!['overview','payment'].includes(salesOrderTab)?'hidden':''}><div class="sales-card-head"><h3>收付款情况</h3><button class="sales-link" id="salesPaymentEdit">设置付款</button></div>${salesPaymentSummary(o)}<p class="muted">${esc(o.paymentTerms||'付款条款未填写')} · 余额按订单总额及已登记付款计算</p></section>
+      <section class="sales-card" ${salesOrderTab!=='overview'?'hidden':''}><div class="sales-card-head"><h3>装柜方案</h3><button class="sales-link" id="salesPackingOpen">查看 / 新建方案</button></div><p class="muted">查看此订单关联的装柜方案，或创建新方案。</p></section>
       <section class="sales-card sales-notes" ${salesOrderTab!=='overview'?'hidden':''}><h3>订单备注</h3><p>${esc(o.notes||'暂无备注')}</p></section>
     </div>`;
+  $('#salesPackingOpen').onclick=()=>window.openPackingForOrder?.(o.id);
   $('#salesOrderBack').onclick=()=>switchView('orders');$('#salesOrderEdit').onclick=()=>openOrderModal(o.id);
   $('#salesOrderClient').onclick=()=>client?viewClientDetail(client.id):registerOrderClient(o.id);
   host.querySelectorAll('[data-sales-order-tab]').forEach(b=>b.onclick=()=>{salesOrderTab=b.dataset.salesOrderTab;renderSalesOrder();});

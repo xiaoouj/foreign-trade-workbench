@@ -5,7 +5,9 @@ Dependencies installed through npm retain their own licenses; their upstream lic
 
 The runtime uses mammoth, mysql2, pdf-parse, pdfjs-dist and xlsx, with versions and integrity hashes recorded in package-lock.json. The optional connectors have a separate package.json and are not installed by the main application.
 
-The private deployment previously included a third-party 3D packing solver marked GPL-3.0 with the Commons Clause. That solver, its integration code and bundled graphics library are excluded from this MIT release. They are not relicensed by this repository.
+## 3D container planning
+
+The planner in `public/packing/` uses a standalone layout engine and draws the views with the browser's Canvas API. It reads saved positions directly, including older snapshots. The previous third-party solver marked GPL-3.0 with the Commons Clause, its adapters and its bundled graphics library remain excluded.
 
 ## Lucide icons
 

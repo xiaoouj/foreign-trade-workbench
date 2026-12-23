@@ -147,7 +147,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp
 // ---------- 视图切换（hash 路由：地址栏可区分页面，支持刷新/收藏/前进后退） ----------
 let clientFollowFilter = false; // 仪表盘「待跟进客户」卡片跳转后，客户列表仅显示待跟进
 let currentClientId = null;     // 客户 360° 详情页当前客户 ID
-const VALID_VIEWS = ['dashboard', 'clients', 'orders', 'enquiry', 'quotations', 'docs', 'performance', 'emails', 'products', 'shipments', 'suppliers', 'finance', 'comms', 'chatlog', 'calc', 'settings', 'audit', 'tasks', 'reports', 'inqstats', 'prodstats', 'client-detail', 'order-detail', 'reminders', 'knowledge'];
+const VALID_VIEWS = ['dashboard', 'clients', 'orders', 'enquiry', 'quotations', 'docs', 'performance', 'emails', 'products', 'shipments', 'suppliers', 'finance', 'comms', 'chatlog', 'calc', 'packing', 'settings', 'audit', 'tasks', 'reports', 'inqstats', 'prodstats', 'client-detail', 'order-detail', 'reminders', 'knowledge'];
 
 // 暂停两个独立模块及沟通子页；保留客户档案和 AI 使用的记录、接口与共用逻辑。
 const HIDDEN_STANDALONE_VIEWS = new Set(['emails', 'comms', 'chatlog']);
@@ -237,6 +237,7 @@ function activateView(view, initial = false) {
   if (view === 'dashboard' && initial) { dashLastReload=Date.now(); renderDashboard(); }
   else if (view === 'dashboard') refreshDashboardOnEnter();
   else if (!initial) refreshBusinessView(view);
+  if (view === 'packing') window.activatePacking?.();
   if (view === 'prodstats') window.loadProdStats?.();
   // 客户列表：视图刚显示出来才量得到容器宽度，这里再适配一次列宽
   // （首帧渲染时该 section 还是 display:none，clientWidth=0，适配会失效）
@@ -301,7 +302,7 @@ const VIEW_TITLES = {
   dashboard: '工作台', clients: '客户资料', enquiry: '询盘 / 商机', orders: '订单', quotations: '报价管理',
   shipments: '出货', docs: '单证生成', products: '产品库', emails: '开发信',
   comms: '沟通', chatlog: '沟通 · 聊天记录', performance: '业绩进度', finance: '财务',
-  suppliers: '供应商', calc: '计算器', settings: '系统设置', tasks: '任务日历', reports: '报表导出', inqstats: '询盘分析', prodstats: '产品与订单分析',
+  suppliers: '供应商', calc: '计算器', packing: '3D 装柜', settings: '系统设置', tasks: '任务日历', reports: '报表导出', inqstats: '询盘分析', prodstats: '产品与订单分析',
   reminders: '提醒中心', knowledge: '资料/知识库', audit: '操作日志',
   'client-detail': '客户 360° 视图', 'order-detail':'订单详情与交付'
 };

@@ -163,6 +163,7 @@
         <div class="nav-group-items">
           <button class="nav-item" data-view="quotations"><svg class="nav-ico"><use href="#ico-quotation"/></svg>报价管理</button>
           <button class="nav-item" data-view="orders"><svg class="nav-ico"><use href="#ico-orders"/></svg>订单数据</button>
+          <button class="nav-item" data-view="packing"><svg class="nav-ico"><use href="#ico-shipments"/></svg>3D 装柜</button>
           <button class="nav-item" data-view="docs"><svg class="nav-ico"><use href="#ico-docs"/></svg>单证生成</button>
           <button class="nav-item" data-view="tasks"><svg class="nav-ico"><use href="#ico-tasks"/></svg>任务日历</button>
         </div>
@@ -995,6 +996,7 @@
 </section>
 
     <!-- ============ 计算器 ============ -->
+    <section id="view-packing" class="view"><div class="calc-page"><div id="pkWorkbenchMount"></div></div></section>
     <section id="view-calc" class="view">
       <div class="calc-heading">
         <div><h2>计算器</h2><p>日常运算、货物体积与装柜估算</p></div>
@@ -1448,11 +1450,11 @@
   <script src="client-workspace.js?v=20261219perf1"></script>
   <script src="client-dedup.js?v=20261202aiorder1"></script>
   <script src="order-workflow.js?v=20261202aiorder1"></script>
-  <script src="sales-workspace.js?v=freight1-20261219perf1"></script>
+  <script src="sales-workspace.js?v=20261222load1"></script>
   <script src="order-analysis.js?v=20261211docno2"></script>
   <script src="sidebar-brand.js?v=20261219brand1"></script>
-  <script src="app.js?v=freight1-20261219perf1"></script>
-  <script src="sales-detail.js?v=freight1-20261218kh1"></script>
+  <script src="app.js?v=20261222load1"></script>
+  <script src="sales-detail.js?v=20261222load1"></script>
   <script src="docs.js?v=20261218kh1"></script>
   <script src="inquiry-links.js?v=20261219perf1"></script>
   <script src="quotations.js?v=20261219perf1"></script>
@@ -1490,6 +1492,7 @@
   <script src="data-status.js?v=20260914a"></script>
   <script src="idle-refresh.js?v=20260921a"></script>
   <script src="update-notice.js?v=20260921d"></script>
+  <script type="module" src="packing/entry.js?v=20261222load1"></script>
   <script src="redesign.js?v=20261218kh1"></script>
 </body>
 </html>

@@ -1,0 +1,81 @@
+/* CRM theme variables are copied from the authenticated shell. Keep the drawing paper neutral. */
+#workHeader{display:none}
+.wrap{padding-inline:var(--ftw-edge,clamp(12px,1.5vw,28px))}
+.intro{position:static;height:auto;flex-wrap:wrap;gap:12px;margin:0;padding:clamp(13px,1.4vw,25px) 0 16px;min-width:0}
+.intro .heading{min-width:0;padding:0!important;border:none!important;flex:1 1 300px}
+.intro .heading h1{font-size:clamp(18px,1.4vw,24px);line-height:1.45;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.tools{gap:8px;font-size:13px;flex-wrap:wrap;max-width:100%}
+.tools>button,.tools .selectBox{padding:5px 12px;min-height:36px}
+.tools .selectBox{padding:0}
+#context{display:flex;gap:6px;align-items:center;padding:5px 9px 5px 13px;margin:0 0 12px;background:var(--paper);border:var(--rim);border-radius:10px}
+#context span{font-size:13px;flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#related{color:var(--ftw-accent-text,var(--blue))}
+#context .bare{min-height:27px;font-size:12px}
+.cabFields,.fields,.recordSearch{display:grid;gap:12px}
+.cabFields{grid-template-columns:repeat(3,minmax(0,1fr))}
+.recordSearch{grid-template-columns:minmax(110px,30%) 1fr}
+#recordsDialog{width:650px}
+#resetModal .field{margin-top:15px}
+#saveDialog .note{margin:0}
+dialog form{min-height:0;display:flex;flex-direction:column}
+dialog .field select{justify-content:space-between;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+dialog .field select option{white-space:normal;overflow-wrap:anywhere}
+dialog .err{margin-top:6px}
+dialog .modalBody{overscroll-behavior:contain}
+.errorText{color:var(--ftw-negative,#ac3539)!important}
+#copyPlan{font-size:12px}
+@media screen{
+  :root[data-scheme]{--ink:var(--ftw-text);--dim:var(--ftw-quiet);--blue:var(--ftw-action);--accent:var(--ftw-action);--line:var(--ftw-rule);--paper:var(--ftw-paper);--muted:var(--ftw-subtle);--pale:var(--ftw-wash)}
+  :root[data-scheme] body{background:var(--ftw-canvas);scrollbar-color:var(--dim) transparent}
+  dialog,select::picker(select){background:var(--paper)}
+  .modes button[aria-pressed=true]{background:var(--pale);border-color:var(--blue);box-shadow:none}
+  .modes button[aria-pressed=true] b,.segments button[aria-pressed=true]{color:var(--ftw-accent-text,var(--blue))}
+  .segments button[aria-pressed=true]{background:var(--paper)}
+  .primary:hover:not(:disabled),#play:hover:not(:disabled){background:var(--ftw-action-deep,#174ac0)}
+  :root[data-scheme=dark]{color-scheme:dark}
+  :root[data-scheme=dark] :is(.selectBox,.metric,.cap,.bare,.openRecord,.field,.option,.segment,.cargoRow,.bar,.partPick,.partTable td,.keyHeader,.summary,.binHeading>div>b){color:var(--ink)}
+  :root[data-scheme=dark] :is(.miniReport,.editHead,.segments,.foot,.partTable th,.sheetFoot,.stackControl input,.binBadge,.match,.field input:disabled,.field select:disabled){background:var(--muted);color:var(--ink)}
+  :root[data-scheme=dark] :is(.metric .value,.metric .cap,.stackResult,.stackBound,.binCell,.binQty,.reportRow,.reportRow b,.metric small,.segments button,.note,.ruleText,.live,.sheetMeta dd,.sheetMeta dt,.keyHeader span,.sheetNav #returnWork,#ovInfo,.binHeading>span,#count,.flabel,#binPick,#binPick select,#binPick>span,#summaryBottom,.binHeading b){color:var(--ink)}
+  :root[data-scheme=dark] :is(#binPick>span,#binChoice,.partTable tbody tr,.sheetMeta,.editGrid,.cargoRow,.sheetTitle,.stackResult,.stackResult.stacked){background:var(--paper)}
+  :root[data-scheme=dark] :is(.cargoRow,.editGrid,.stageHeader,.option,.partTable td,.reportRow,.bar,.stackResult,.partTable th,.foot){border-color:var(--line)}
+  :root[data-scheme=dark] :is(button:not(.primary,#play,.stackSwitch,.leaderTag):hover:not(:disabled),.partPick[aria-pressed=true]){background:var(--pale);color:var(--ink)}
+  :root[data-scheme=dark] :is(#plot,.figure){color-scheme:light;--ink:#162843;--dim:#61748d;--paper:#fff;--line:#dfe6f0;color:#162843}
+  :root[data-scheme=dark] .figure .leaderTag{color:#162843}
+  :root[data-scheme=dark] .stackSwitch[aria-checked=true]{background:var(--ftw-action)}
+  :root[data-scheme=dark] select option{background:var(--paper);color:var(--ink)}
+  :root[data-scheme=dark] select option:hover{background:var(--pale)}
+}
+@media(max-width:1030px){.stageHeader{gap:6px}.tools{width:auto}.intro .heading{flex-basis:260px}.tools>button{padding-inline:9px}}
+@media(max-width:850px){.intro .heading{flex-basis:100%}.tools{width:100%}.tools>*{flex:auto}.tools .selectBox{justify-content:center}.tools .selectBox select{width:100%}}
+@media(max-width:660px){
+  .intro{gap:10px;padding:11px 0}.tools{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+  .tools>button,.tools .selectBox{min-height:33px;padding:4px;gap:4px;font-size:12px}
+  .tools>*{grid-column:span 2}.tools #history,.tools #savePlan{grid-column:span 3}
+  .tools .selectBox{padding:0;grid-column:span 2}.tools .selectBox svg:first-child{display:none}
+  #cabin{padding-inline:5px 18px;font-size:12px}
+  .cabFields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #copyPlan{display:none}
+  #context{gap:0;padding-inline:7px}#context .bare{padding-inline:5px}
+}
+@media(max-width:780px){footer,.sheetMain{padding-bottom:85px}}
+@media print{body{color-scheme:light}.forPrint .partTable tr{break-inside:avoid}.forPrint .planSheet:has(tr:nth-child(13)){break-inside:auto}.forPrint #missing{display:block}}
+
+.replayOpen{color:var(--ftw-action,var(--blue));font-size:12px;min-height:24px;gap:4px;padding:1px 6px}
+.replayOpen svg{width:14px}
+#snapshotView{width:min(1250px,95vw)}
+#replayPlot{position:relative;height:clamp(210px,55vh,645px);color-scheme:light;background:radial-gradient(circle,#fbfdff,#f1f5fb);--ink:#162843;--paper:#fff;--line:#dfe6f0;color:var(--ink)}
+#replayGo{background:var(--blue);color:white;min-height:31px;width:31px;flex:none;padding:3px;border-radius:50%}
+#replayRange{min-width:0;flex:1}
+#replayCount{font-size:13px;white-space:nowrap}
+#replayTip{z-index:4}
+#replayCanvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none;outline-offset:-4px}
+#replayTip{position:absolute;pointer-events:none;border-radius:9px;box-shadow:0 6px 18px #18396325;background:#102442ed;color:#fff;padding:10px 13px;white-space:pre-line;font-size:12px;line-height:1.75;max-width:min(88%,300px);overflow-wrap:anywhere}
+#replayRuler{position:absolute;display:flex;align-items:center;gap:6px;white-space:nowrap;pointer-events:none;transform:translate(-50%,-50%);background:#edfbf8;border:1px solid #62b7aa;color:#00655f;font-size:12px;font-weight:550;border-radius:7px;padding:5px 9px;box-shadow:0 2px 6px #0a675d10;font-variant-numeric:tabular-nums;line-height:1.3}
+#replayTip{z-index:3}
+.forPrint .replayOpen{display:none}
+@media screen{
+ :root[data-scheme=dark] :is(#legend button,.match b,.noStack,#gapValue,#full,.stackBound,#zoneCount){color:var(--ftw-quiet)}
+ :root[data-scheme=dark] :is(.radio,#gapValue,#legend button[aria-pressed=true],#full:not(:disabled)){color:var(--ftw-accent-text)}
+ :root[data-scheme=dark] :is(.cargoRow input,.cargoRow select){border-color:var(--line)}
+}
+@media print{#missing[hidden]{display:none!important}}

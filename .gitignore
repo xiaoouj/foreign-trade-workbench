@@ -59,4 +59,6 @@ playwright-report/
 !public/category-images/*.jpg
 !docs/screenshots/product-analysis-synthetic.jpg
 !docs/screenshots/order-analysis-synthetic.jpg
+!docs/screenshots/packing-synthetic.jpg
+!docs/screenshots/packing-overview-synthetic.jpg
 !docs/screenshots/audit-synthetic.jpg
